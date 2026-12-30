@@ -231,4 +231,61 @@ public class SignatureFormatTest
 
         Assert.Equal( ieee, result );
     }
+
+
+    /// <summary>
+    /// Malformed DER, shaped like a signature or not: the only exception is
+    /// ArgumentException, whatever the ASN.1 parser throws inside.
+    /// </summary>
+    [Theory]
+    [InlineData( "3006800101020101" )]                // SEQUENCE { [0] 01, INTEGER 1 }: wrong element type
+    [InlineData( "300602010104010102" )]              // SEQUENCE { INTEGER, OCTET STRING }
+    [InlineData( "3000" )]                            // empty SEQUENCE
+    [InlineData( "3003020101" )]                      // r only
+    [InlineData( "3009020101020101020101" )]          // three INTEGERs
+    [InlineData( "30450220" )]                        // truncated
+    [InlineData( "3084FFFFFFFF020101020101" )]        // length larger than the input
+    [InlineData( "3089FFFFFFFFFFFFFFFFFF" )]          // length longer than 31 bits
+    [InlineData( "30060201FF020101" )]                // r negative
+    [InlineData( "30080201010201010000" )]            // trailing bytes
+    public void ConvertDerToIeeeP1363_rejects_malformed_der_with_argument_exception( string hex )
+    {
+        var ex = Assert.ThrowsAny<ArgumentException>( () => SignatureFormat.ConvertDerToIeeeP1363( Convert.FromHexString( hex ), Order ) );
+        Assert.Equal( "der", ex.ParamName );
+    }
+
+
+    /// <summary>
+    /// Random input, mostly starting as a DER SEQUENCE: either converts, or
+    /// throws ArgumentException, and nothing else.
+    /// </summary>
+    [Fact]
+    public void ConvertDerToIeeeP1363_fuzz_throws_only_argument_exception()
+    {
+        var random = new Random( 1234 );
+
+        for ( var i = 0; i < 20_000; i++ )
+        {
+            var der = new byte[ random.Next( 0, 80 ) ];
+            random.NextBytes( der );
+
+            if ( der.Length > 0 && i % 4 != 0 )
+                der[ 0 ] = 0x30;
+
+            if ( der.Length > 2 && i % 2 == 0 )
+                der[ 2 ] = 0x02;
+
+            try
+            {
+                SignatureFormat.ConvertDerToIeeeP1363( der, Order );
+            }
+            catch ( ArgumentException )
+            {
+            }
+            catch ( Exception ex )
+            {
+                Assert.Fail( $"{Convert.ToHexString( der )}: {ex.GetType().Name}: {ex.Message}" );
+            }
+        }
+    }
 }

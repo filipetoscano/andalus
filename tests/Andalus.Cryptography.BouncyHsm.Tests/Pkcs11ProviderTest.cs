@@ -112,6 +112,40 @@ public class Pkcs11ProviderTest
 
 
     /// <summary>
+    /// Malformed ECDSA signatures shaped like DER, which the ASN.1 parser
+    /// rejects with other exceptions than ArgumentException.
+    /// </summary>
+    [Theory]
+    [InlineData( "3006800101020101" )]                // SEQUENCE { [0] 01, INTEGER 1 }: wrong element type
+    [InlineData( "300602010104010102" )]              // SEQUENCE { INTEGER, OCTET STRING }
+    [InlineData( "3000" )]                            // empty SEQUENCE
+    [InlineData( "3003020101" )]                      // r only
+    [InlineData( "3009020101020101020101" )]          // three INTEGERs
+    [InlineData( "30450220" )]                        // truncated
+    [InlineData( "3084FFFFFFFF020101020101" )]        // length larger than the input
+    [InlineData( "3089FFFFFFFFFFFFFFFFFF" )]          // length longer than 31 bits
+    [InlineData( "3006020100020101" )]                // r = 0
+    [InlineData( "30060201FF020101" )]                // r negative
+    [InlineData( "30080201010201010000" )]            // trailing bytes
+    public async Task MalformedDerSignatureIsNotValid( string hex )
+    {
+        Skip();
+        var ct = TestContext.Current.CancellationToken;
+        var p = _f.Provider;
+        var key = await p.CreateKeyPairAsync( new KeyCreationOptions() { KeyName = "malformed-der", KeyType = KeyType.EcdsaP256 }, ct );
+
+        try
+        {
+            Assert.False( await p.VerifyHashAsync( key, new byte[ 32 ], Convert.FromHexString( hex ), HashAlgorithmName.SHA256, ct ) );
+        }
+        finally
+        {
+            await p.RemoveKeyPairAsync( key, ct );
+        }
+    }
+
+
+    /// <summary>
     /// Verification answers false for a malformed signature; it does not throw.
     /// </summary>
     [Theory]

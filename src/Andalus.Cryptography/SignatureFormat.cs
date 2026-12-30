@@ -19,10 +19,26 @@ public class SignatureFormat
     /// <summary>
     /// DER SEQUENCE { INTEGER r, INTEGER s } → IEEE P1363 (r||s)
     /// </summary>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="der" /> is not a DER-encoded signature with r and s in
+    /// range for <paramref name="order" />: the only exception for bad input.
+    /// </exception>
     public static byte[] ConvertDerToIeeeP1363( byte[] der, BigInteger order )
     {
-        var rs = StandardDsaEncoding.Instance.Decode( order, der );
+        ArgumentNullException.ThrowIfNull( der );
 
-        return PlainDsaEncoding.Instance.Encode( order, rs[ 0 ], rs[ 1 ] );
+        try
+        {
+            var rs = StandardDsaEncoding.Instance.Decode( order, der );
+
+            return PlainDsaEncoding.Instance.Encode( order, rs[ 0 ], rs[ 1 ] );
+        }
+        catch ( Exception ex )
+        {
+            // Besides ArgumentException, the ASN.1 parser throws InvalidCastException
+            // (wrong element types), Asn1ParsingException and IOException (bad
+            // lengths, truncation): give callers a single exception to handle
+            throw new ArgumentException( "Not a valid DER-encoded ECDSA signature.", nameof( der ), ex );
+        }
     }
 }
