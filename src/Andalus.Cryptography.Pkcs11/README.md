@@ -19,6 +19,12 @@ Behaviour
 * **Key ids** are the key's `CKA_ID`, hex-encoded. Keys created outside this
   library can be used if both halves share a `CKA_ID`; an id that matches more
   than one key is rejected as ambiguous.
+* **Key ids by label**: with `KeyIdentifier = Pkcs11KeyIdentifier.Label`, the
+  key id is the key's `CKA_LABEL`, which is the `KeyName` given on creation. No
+  `CKA_ID` is set, and creating a key whose name is already taken fails. This is
+  for tokens which cannot search by `CKA_ID`.
+* **Sessions**: operations which only read from the token use read-only sessions,
+  unless `ReadWriteSessions` is set, for tokens which have none.
 * **Threads**: each operation opens its own session, so one provider can be used
   from several threads, and several providers can use the same token.
 * **Login**: PKCS#11 keeps the login state per process, not per session. While

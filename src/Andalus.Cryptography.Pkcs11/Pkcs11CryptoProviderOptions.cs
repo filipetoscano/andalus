@@ -22,4 +22,18 @@ public sealed class Pkcs11CryptoProviderOptions
     /// User PIN for the token.
     /// </summary>
     public required string UserPin { get; init; }
+
+    /// <summary>
+    /// Token attribute which identifies keys. Defaults to <see cref="Pkcs11KeyIdentifier.CkaId" />.
+    /// </summary>
+    public Pkcs11KeyIdentifier KeyIdentifier { get; init; } = Pkcs11KeyIdentifier.CkaId;
+
+    /// <summary>
+    /// Whether operations which only read from the token (sign, verify, get the
+    /// public key) open read/write sessions. Defaults to <c>false</c>: read-only.
+    /// </summary>
+    /// <remarks>
+    /// For tokens which do not support read-only sessions, such as Thales CADP.
+    /// </remarks>
+    public bool ReadWriteSessions { get; init; }
 }

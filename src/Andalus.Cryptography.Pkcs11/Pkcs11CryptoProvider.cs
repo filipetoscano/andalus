@@ -36,6 +36,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     private readonly string _libraryPath;
     private readonly IPkcs11Library _pkcs11;
     private readonly ISlot _slot;
+    private readonly SessionType _readSessionType;
     private int _disposed;
 
 
@@ -43,6 +44,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     public Pkcs11CryptoProvider( Pkcs11CryptoProviderOptions options )
     {
         _options = options;
+        _readSessionType = options.ReadWriteSessions == true ? SessionType.ReadWrite : SessionType.ReadOnly;
         _libraryPath = Path.GetFullPath( options.LibraryPath );
         _pkcs11 = AcquireLibrary( _libraryPath );
 
@@ -63,7 +65,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <inheritdoc />
-    public Task<KeyReference> CreateKeyPairAsync(
+    public virtual Task<KeyReference> CreateKeyPairAsync(
         KeyCreationOptions options,
         CancellationToken cancellationToken = default )
     {
@@ -72,13 +74,28 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         // The hash is wrapped in a DigestInfo on each signature: only check that it is supported
         _ = options.ResolveHashAlgorithm();
 
+        var byLabel = _options.KeyIdentifier == Pkcs11KeyIdentifier.Label;
+
+        if ( byLabel == true )
+            _ = ParseLabel( options.KeyName );
+
         using var session = OpenUserSession( SessionType.ReadWrite );
 
-        var (publicHandle, privateHandle) = options.KeyType.Family() == KeyFamily.Ecdsa
-            ? GenerateEcKeyPair( session, options )
-            : GenerateRsaKeyPair( session, options );
+        // The label is the key id: a second key with the same label would make it ambiguous
+        if ( byLabel == true
+            && ( FindKeys( session, CKO.CKO_PRIVATE_KEY, options.KeyName ).Count > 0
+              || FindKeys( session, CKO.CKO_PUBLIC_KEY, options.KeyName ).Count > 0 ) )
+            throw new CryptographicException( $"A key labelled '{options.KeyName}' already exists: key names must be unique." );
 
-        var keyId = ReadCkaId( session, privateHandle );
+        var ckaId = byLabel == true ? null : Guid.NewGuid().ToByteArray();
+
+        var (publicHandle, privateHandle) = options.KeyType.Family() == KeyFamily.Ecdsa
+            ? GenerateEcKeyPair( session, options, ckaId )
+            : GenerateRsaKeyPair( session, options, ckaId );
+
+        var keyId = byLabel == true
+            ? options.KeyName
+            : ReadCkaId( session, privateHandle );
 
         return Task.FromResult( new KeyReference
         {
@@ -89,13 +106,13 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <inheritdoc />
-    public Task<byte[]> GetPublicKeyAsync(
+    public virtual Task<byte[]> GetPublicKeyAsync(
         KeyReference key,
         CancellationToken cancellationToken = default )
     {
         Enter( cancellationToken );
 
-        using var session = OpenUserSession( SessionType.ReadOnly );
+        using var session = OpenUserSession( _readSessionType );
 
         var handle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
 
@@ -134,7 +151,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <inheritdoc />
-    public Task<KeyReference> ImportKeyPairAsync(
+    public virtual Task<KeyReference> ImportKeyPairAsync(
         KeyCreationOptions options,
         KeyPair keyPair,
         CancellationToken cancellationToken = default )
@@ -144,7 +161,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <inheritdoc />
-    public Task<RemoveResult> RemoveKeyPairAsync(
+    public virtual Task<RemoveResult> RemoveKeyPairAsync(
         KeyReference key,
         CancellationToken cancellationToken = default )
     {
@@ -159,10 +176,19 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             .ToList();
 
         if ( handles.Count == 0 )
-            throw new CryptographicException( $"No key with CKA_ID '{key.KeyId}' found." );
+            throw new CryptographicException( $"No key {Describe( key.KeyId )} found." );
 
-        foreach ( var handle in handles )
-            session.DestroyObject( handle );
+        for ( var i = 0; i < handles.Count; i++ )
+        {
+            try
+            {
+                session.DestroyObject( handles[ i ] );
+            }
+            catch ( Pkcs11Exception ex ) when ( i > 0 && ex.RV is CKR.CKR_OBJECT_HANDLE_INVALID or CKR.CKR_KEY_HANDLE_INVALID )
+            {
+                // Some tokens (Thales CADP) delete the whole key pair when either half is destroyed
+            }
+        }
 
         return Task.FromResult( new RemoveResult
         {
@@ -172,7 +198,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <inheritdoc />
-    public Task<SignResult> SignHashAsync(
+    public virtual Task<SignResult> SignHashAsync(
         KeyReference key,
         ReadOnlyMemory<byte> hash,
         HashAlgorithmName hashAlgorithm,
@@ -180,7 +206,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     {
         Enter( cancellationToken );
 
-        using var session = OpenUserSession( SessionType.ReadOnly );
+        using var session = OpenUserSession( _readSessionType );
 
         var handle = FindKey( session, CKO.CKO_PRIVATE_KEY, key.KeyId );
         var ckm = MapSignMechanism( key.KeyType );
@@ -202,7 +228,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <inheritdoc />
-    public Task<bool> VerifyHashAsync(
+    public virtual Task<bool> VerifyHashAsync(
         KeyReference key,
         ReadOnlyMemory<byte> hash,
         ReadOnlyMemory<byte> signature,
@@ -226,7 +252,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             return Task.FromResult( false );
         }
 
-        using var session = OpenUserSession( SessionType.ReadOnly );
+        using var session = OpenUserSession( _readSessionType );
 
         var handle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
         var ckm = MapSignMechanism( key.KeyType );
@@ -346,12 +372,12 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <summary />
-    private (IObjectHandle pub, IObjectHandle prv) GenerateEcKeyPair(
+    private static (IObjectHandle pub, IObjectHandle prv) GenerateEcKeyPair(
         ISession session,
-        KeyCreationOptions options )
+        KeyCreationOptions options,
+        byte[]? ckaId )
     {
         var ecParams = MapEcParams( options.KeyType );
-        var ckaId = Guid.NewGuid().ToByteArray();
 
         var pubTemplate = new List<IObjectAttribute>
         {
@@ -359,7 +385,6 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             _factories.ObjectAttributeFactory.Create( CKA.CKA_VERIFY, true ),
             _factories.ObjectAttributeFactory.Create( CKA.CKA_LABEL, options.KeyName ),
             _factories.ObjectAttributeFactory.Create( CKA.CKA_EC_PARAMS, ecParams ),
-            _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ckaId ),
         };
 
         var prvTemplate = new List<IObjectAttribute>
@@ -370,8 +395,9 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             _factories.ObjectAttributeFactory.Create( CKA.CKA_EXTRACTABLE, options.Exportable ),
             _factories.ObjectAttributeFactory.Create( CKA.CKA_SIGN, true ),
             _factories.ObjectAttributeFactory.Create( CKA.CKA_LABEL, options.KeyName ),
-            _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ckaId ),
         };
+
+        AddCkaId( pubTemplate, prvTemplate, ckaId );
 
         using var mech = _factories.MechanismFactory.Create( CKM.CKM_EC_KEY_PAIR_GEN );
         session.GenerateKeyPair( mech, pubTemplate, prvTemplate,
@@ -382,9 +408,10 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <summary />
-    private (IObjectHandle pub, IObjectHandle prv) GenerateRsaKeyPair(
+    private static (IObjectHandle pub, IObjectHandle prv) GenerateRsaKeyPair(
         ISession session,
-        KeyCreationOptions options )
+        KeyCreationOptions options,
+        byte[]? ckaId )
     {
         var keySize = options.KeyType switch
         {
@@ -394,8 +421,6 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             _ => throw new NotSupportedException( $"'{options.KeyType}' is not an RSA key." ),
         };
 
-        var ckaId = Guid.NewGuid().ToByteArray();
-
         var pubTemplate = new List<IObjectAttribute>
         {
             _factories.ObjectAttributeFactory.Create( CKA.CKA_TOKEN, true ),
@@ -404,7 +429,6 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             _factories.ObjectAttributeFactory.Create( CKA.CKA_MODULUS_BITS, (ulong)keySize ),
             _factories.ObjectAttributeFactory.Create( CKA.CKA_PUBLIC_EXPONENT,
                 new byte[] { 0x01, 0x00, 0x01 } ),
-            _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ckaId ),
         };
 
         var prvTemplate = new List<IObjectAttribute>
@@ -415,8 +439,9 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             _factories.ObjectAttributeFactory.Create( CKA.CKA_EXTRACTABLE, options.Exportable ),
             _factories.ObjectAttributeFactory.Create( CKA.CKA_SIGN, true ),
             _factories.ObjectAttributeFactory.Create( CKA.CKA_LABEL, options.KeyName ),
-            _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ckaId ),
         };
+
+        AddCkaId( pubTemplate, prvTemplate, ckaId );
 
         using var mech = _factories.MechanismFactory.Create( CKM.CKM_RSA_PKCS_KEY_PAIR_GEN );
         session.GenerateKeyPair( mech, pubTemplate, prvTemplate,
@@ -426,34 +451,71 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     }
 
 
+    /// <summary>
+    /// Sets the same CKA_ID on both halves, unless keys are identified by label.
+    /// </summary>
+    private static void AddCkaId( List<IObjectAttribute> pubTemplate, List<IObjectAttribute> prvTemplate, byte[]? ckaId )
+    {
+        if ( ckaId == null )
+            return;
+
+        pubTemplate.Add( _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ckaId ) );
+        prvTemplate.Add( _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ckaId ) );
+    }
+
+
     /*
      * Object lookup
      */
 
     /// <summary />
-    private static IObjectHandle FindKey( ISession session, CKO objectClass, string keyId )
+    private IObjectHandle FindKey( ISession session, CKO objectClass, string keyId )
     {
         var handles = FindKeys( session, objectClass, keyId );
 
         return handles.Count switch
         {
             1 => handles[ 0 ],
-            0 => throw new CryptographicException( $"{objectClass} with CKA_ID '{keyId}' not found." ),
-            _ => throw new CryptographicException( $"Found more than one {objectClass} with CKA_ID '{keyId}' ({handles.Count}): the key id is ambiguous." ),
+            0 => throw new CryptographicException( $"{objectClass} {Describe( keyId )} not found." ),
+            _ => throw new CryptographicException( $"Found more than one {objectClass} {Describe( keyId )} ({handles.Count}): the key id is ambiguous." ),
         };
     }
 
 
     /// <summary />
-    private static List<IObjectHandle> FindKeys( ISession session, CKO objectClass, string keyId )
+    private List<IObjectHandle> FindKeys( ISession session, CKO objectClass, string keyId )
     {
+        var identifier = _options.KeyIdentifier == Pkcs11KeyIdentifier.Label
+            ? _factories.ObjectAttributeFactory.Create( CKA.CKA_LABEL, ParseLabel( keyId ) )
+            : _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ParseKeyId( keyId ) );
+
         var template = new List<IObjectAttribute>
         {
             _factories.ObjectAttributeFactory.Create( CKA.CKA_CLASS, objectClass ),
-            _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ParseKeyId( keyId ) ),
+            identifier,
         };
 
         return session.FindAllObjects( template );
+    }
+
+
+    /// <summary>
+    /// The key, as named in messages.
+    /// </summary>
+    private string Describe( string keyId ) => _options.KeyIdentifier == Pkcs11KeyIdentifier.Label
+        ? $"labelled '{keyId}'"
+        : $"with CKA_ID '{keyId}'";
+
+
+    /// <summary>
+    /// Key ids are the key's CKA_LABEL, when keys are identified by label.
+    /// </summary>
+    internal static string ParseLabel( string keyId )
+    {
+        if ( string.IsNullOrEmpty( keyId ) == true )
+            throw new ArgumentException( "Key id must be a non-empty key label.", nameof( keyId ) );
+
+        return keyId;
     }
 
 
