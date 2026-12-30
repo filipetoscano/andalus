@@ -87,6 +87,23 @@ public class FilesystemKeyStore : IKeyStore
 
 
     /// <summary>
+    /// Characters which a key id may not contain, on any OS: the characters
+    /// Windows does not allow in a file name, which include both directory
+    /// separators and the volume separator.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Path.GetInvalidFileNameChars" /> is not enough: on Linux and
+    /// macOS it returns only <c>/</c> and NUL, so a key id such as <c>..\x</c>
+    /// would be accepted there, and escape the key store once on Windows.
+    /// </remarks>
+    private static readonly char[] _invalidKeyIdChars = [
+        .. Path.GetInvalidFileNameChars(),
+        .. "<>:\"/\\|?*",
+        .. Enumerable.Range( 0, 32 ).Select( c => (char) c ),
+    ];
+
+
+    /// <summary>
     /// Resolves the directory for a key, rejecting any key id which is not a
     /// single path segment: otherwise a key id such as <c>..</c> or an absolute
     /// path would read, write or delete outside of the key store.
@@ -95,8 +112,7 @@ public class FilesystemKeyStore : IKeyStore
     {
         if ( string.IsNullOrWhiteSpace( keyId ) == true
             || keyId == "." || keyId == ".."
-            || keyId.IndexOfAny( Path.GetInvalidFileNameChars() ) >= 0
-            || keyId.IndexOfAny( [ Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, Path.VolumeSeparatorChar ] ) >= 0 )
+            || keyId.IndexOfAny( _invalidKeyIdChars ) >= 0 )
             throw new ArgumentException( "Key id is not a valid key store identifier.", nameof( keyId ) );
 
         var dirpath = Path.GetFullPath( Path.Combine( _root, keyId ) );

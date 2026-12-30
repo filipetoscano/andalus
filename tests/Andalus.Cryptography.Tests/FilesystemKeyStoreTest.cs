@@ -13,6 +13,14 @@ public class FilesystemKeyStoreTest
     [InlineData( "sub/dir" )]
     [InlineData( "C:\\data" )]
     [InlineData( "/etc" )]
+    [InlineData( "C:" )]
+    [InlineData( "key:stream" )]
+    [InlineData( "a|b" )]
+    [InlineData( "a?b" )]
+    [InlineData( "a*b" )]
+    [InlineData( "a<b>" )]
+    [InlineData( "a\"b" )]
+    [InlineData( "a\tb" )]
     public async Task RejectsKeyIdOutsideStore( string keyId )
     {
         var root = Path.Combine( Environment.CurrentDirectory, "tests-keystore" );
