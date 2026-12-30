@@ -12,7 +12,7 @@ public class FilesystemKeyStore : IKeyStore
     /// <summary />
     public FilesystemKeyStore( FilesystemKeyStoreOptions options )
     {
-        _root = Path.Combine( Environment.CurrentDirectory, options.RootDirectory );
+        _root = Path.GetFullPath( Path.Combine( Environment.CurrentDirectory, options.RootDirectory ) );
         Directory.CreateDirectory( _root );
     }
 
@@ -20,7 +20,7 @@ public class FilesystemKeyStore : IKeyStore
     /// <inheritdoc />
     public async Task CreateAsync( KeypairRecord record, CancellationToken cancellationToken )
     {
-        var dirpath = Path.Combine( _root, record.KeyId );
+        var dirpath = KeyDirectory( record.KeyId );
         Directory.CreateDirectory( dirpath );
 
         var fmet = Path.Combine( dirpath, "metadata.json" );
@@ -51,7 +51,7 @@ public class FilesystemKeyStore : IKeyStore
     /// <inheritdoc />
     public Task<RemoveResult> RemoveAsync( string keyId, CancellationToken cancellationToken )
     {
-        var dirpath = Path.Combine( _root, keyId );
+        var dirpath = KeyDirectory( keyId );
         Directory.Delete( dirpath, true );
 
         return Task.FromResult( new RemoveResult() );
@@ -61,7 +61,7 @@ public class FilesystemKeyStore : IKeyStore
     /// <inheritdoc />
     public async Task<KeypairRecord> RetrieveAsync( string keyId, CancellationToken cancellationToken )
     {
-        var dirpath = Path.Combine( _root, keyId );
+        var dirpath = KeyDirectory( keyId );
         var fmet = Path.Combine( dirpath, "metadata.json" );
         var fkey = Path.Combine( dirpath, "private.txt" );
         var fpub = Path.Combine( dirpath, "public.txt" );
@@ -83,6 +83,28 @@ public class FilesystemKeyStore : IKeyStore
             PublicKeyPem = publicKey,
             Tags = meta.Tags,
         };
+    }
+
+
+    /// <summary>
+    /// Resolves the directory for a key, rejecting any key id which is not a
+    /// single path segment: otherwise a key id such as <c>..</c> or an absolute
+    /// path would read, write or delete outside of the key store.
+    /// </summary>
+    private string KeyDirectory( string keyId )
+    {
+        if ( string.IsNullOrWhiteSpace( keyId ) == true
+            || keyId == "." || keyId == ".."
+            || keyId.IndexOfAny( Path.GetInvalidFileNameChars() ) >= 0
+            || keyId.IndexOfAny( [ Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, Path.VolumeSeparatorChar ] ) >= 0 )
+            throw new ArgumentException( "Key id is not a valid key store identifier.", nameof( keyId ) );
+
+        var dirpath = Path.GetFullPath( Path.Combine( _root, keyId ) );
+
+        if ( string.Equals( Path.GetDirectoryName( dirpath ), _root.TrimEnd( Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar ), StringComparison.OrdinalIgnoreCase ) == false )
+            throw new ArgumentException( "Key id resolves outside of the key store.", nameof( keyId ) );
+
+        return dirpath;
     }
 
 
