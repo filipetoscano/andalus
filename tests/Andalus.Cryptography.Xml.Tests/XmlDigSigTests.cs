@@ -258,4 +258,42 @@ public class XmlDigSigTests
         var ok2 = XmlDigSig.VerifyAll( signed );
         Assert.True( ok2 );
     }
+
+    /// <summary>
+    /// A signature made with another key, which embeds its own certificate,
+    /// must not verify when the caller supplies the trusted certificate.
+    /// </summary>
+    [Fact]
+    public void VerifyRejectsEmbeddedCertificateWhenTrustedCertificateGiven()
+    {
+        var doc = new XmlDocument() { PreserveWhitespace = true };
+        doc.LoadXml( @"<root><data /></root>" );
+
+        var attacker = _f.Get( KeyType.Rsa2048 );
+        var trusted = _f.Get( KeyType.Rsa3072 );
+
+        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, attacker.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Certificate = attacker.Certificate,
+            AddKeyInfo = KeyInfoPart.Certificate,
+        } );
+
+        Assert.True( XmlDigSig.Verify( signed ).IsValid );
+        Assert.True( XmlDigSig.Verify( signed, attacker.Certificate ).IsValid );
+        Assert.False( XmlDigSig.Verify( signed, trusted.Certificate ).IsValid );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public void VerifyUnsignedDocumentIsNotValid()
+    {
+        var doc = new XmlDocument() { PreserveWhitespace = true };
+        doc.LoadXml( @"<root><data /></root>" );
+
+        var result = XmlDigSig.Verify( doc );
+
+        Assert.False( result.HasSignatures );
+        Assert.False( result.IsValid );
+    }
 }

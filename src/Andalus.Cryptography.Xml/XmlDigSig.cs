@@ -42,24 +42,13 @@ public class XmlDigSig
 
 
             /*
-             * 
-             */
-            var refUri = signatureElement.SelectSingleNode( " ds:SignedInfo/ds:Reference/@URI ", XmlNs.Manager )!.InnerText;
-
-
-            /*
-             * 
-             */
-            var cerElem = signatureElement.SelectSingleNode( " ds:KeyInfo/ds:X509Data/ds:X509Certificate ", XmlNs.Manager );
-            var hasCert = cerElem != null;
-
-
-            /*
-             * 
+             * When the caller supplies a trusted certificate, the signature must
+             * verify against it: any certificate embedded in the document is
+             * attacker-controlled and must not be used instead.
              */
             bool isValid;
 
-            if ( hasCert == false && certificate != null )
+            if ( certificate != null )
                 isValid = signedXml.CheckSignature( certificate, true );
             else
                 isValid = signedXml.CheckSignature();
@@ -76,7 +65,7 @@ public class XmlDigSig
         /*
          * 
          */
-        var areValid = sigs.All( x => x.IsValid == true );
+        var areValid = sigs.Count > 0 && sigs.All( x => x.IsValid == true );
 
         return new VerifyResult()
         {
