@@ -1,45 +1,55 @@
 #!/bin/bash
 # ------------------------------------------------------------------------
-set -eux
-
-yell() { echo "$0: $*" >&2; }
-die() { yell "$*"; exit 111; }
-try() { "$@" || die "cannot $*"; }
+set -euxo pipefail
 
 
 #
 # Run all commands from the repository root!
-# (That's the directory above the current one :)
+# (That's the directory above the one with this script :)
 # ------------------------------------------------------------------------
 #
-SCRIPT_PATH="${BASH_SOURCE[0]}"
-if ([ -h "${SCRIPT_PATH}" ]); then
-  while([ -h "${SCRIPT_PATH}" ]); do cd "$(dirname "$SCRIPT_PATH")";
-  SCRIPT_PATH=$(readlink "${SCRIPT_PATH}"); done
-fi
-cd "$(dirname ${SCRIPT_PATH})" > /dev/null
-cd ..
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.."
 
 
 #
 # Build
 # ------------------------------------------------------------------------
-dotnet clean   -c Release
-dotnet restore --packages .nuget
-dotnet build   -c Release --no-restore
+dotnet restore andalus.slnx --packages .nuget
+dotnet build   andalus.slnx -c Release --no-restore
 
-[ -d ./TestResults ] && rm -rf ./TestResults
+failed=()
 
-for proj in $(find . -name "*.Tests.csproj"); do
+
+#
+# Format: whitespace, code style and analyzers, as set in .editorconfig.
+# To fix locally: dotnet format andalus.slnx
+# ------------------------------------------------------------------------
+dotnet format andalus.slnx --verify-no-changes --no-restore \
+  || failed+=( "dotnet format" )
+
+
+#
+# Test: every test project in the solution, each with its own results.
+# A failing step does not stop the others; the script fails at the end.
+# ------------------------------------------------------------------------
+rm -rf ./TestResults
+
+while IFS= read -r proj; do
   name=$(basename "$proj" .csproj)
 
-  dotnet test --project "$proj" \
+  dotnet test --project "$proj" -c Release --no-build \
     --results-directory "TestResults/$name" \
     --coverage \
     --coverage-output-format cobertura \
     --coverage-output coverage.cobertura.xml \
-    --report-junit \
-    --report-junit-filename test-results.junit.xml
-done
+    --report-xunit-junit \
+    --report-xunit-junit-filename test-results.junit.xml \
+    || failed+=( "$name" )
+done < <( grep -o 'Path="[^"]*\.Tests\.csproj"' andalus.slnx | cut -d '"' -f 2 )
+
+if (( ${#failed[@]} > 0 )); then
+  echo "$0: failed: ${failed[*]}" >&2
+  exit 1
+fi
 
 # eof

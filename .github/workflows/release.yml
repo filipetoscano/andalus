@@ -3,36 +3,39 @@ name: Release
 on:
   push:
     tags:
-    - '*.*.*'
+      - 'v*.*.*'
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: release
 
+    # Job permissions replace the workflow's: list everything the job needs
     permissions:
+      contents: read
       id-token: write
 
     steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup .NET SDK 10.0
-        uses: actions/setup-dotnet@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          dotnet-version: '10.0.x'
+          persist-credentials: false
 
-      - name: Cache
-        uses: actions/cache@v5
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          path:
-            .nuget
-          key: nuget
+          global-json-file: global.json
+
+      # No package cache: a release restores everything from nuget.org
 
       - name: NuGet login (OIDC → temp API key)
-        uses: NuGet/login@v1
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         id: login
         with:
           user: ${{ secrets.NUGET_USER }}
@@ -40,5 +43,4 @@ jobs:
       - name: Run release.sh
         run: ./cicd/release.sh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NUGET_APIKEY: ${{ steps.login.outputs.NUGET_API_KEY }}
