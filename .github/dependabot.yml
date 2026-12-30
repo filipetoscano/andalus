@@ -20,8 +20,20 @@ updates:
     groups:
       nuget:
         patterns: [ "*" ]
+    ignore:
+      # Packages versioned with .NET itself: stay on the current major
+      # (the LTS), and move to the next LTS by hand
+      - dependency-name: "System.*"
+        update-types: [ "version-update:semver-major" ]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: [ "version-update:semver-major" ]
 
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Patch and feature band updates only (10.0.x): odd majors are STS,
+      # so move to the next LTS SDK by hand
+      - dependency-name: "*"
+        update-types: [ "version-update:semver-major" ]
