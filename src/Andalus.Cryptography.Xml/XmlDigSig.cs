@@ -247,7 +247,7 @@ public class XmlDigSig
         signedXml.AddReference( docRef );
 
         if ( options?.Profile == SignatureProfile.Xades132 )
-            AddXadesReference( signedXml, hashAlgorithm, options );
+            AddXades132Reference( signedXml, hashAlgorithm, options );
         else if ( options?.Profile == SignatureProfile.Xades141 )
             AddXades141Reference( signedXml, hashAlgorithm, options );
 
@@ -297,7 +297,7 @@ public class XmlDigSig
         signedXml.AddReference( objRef );
 
         if ( options?.Profile == SignatureProfile.Xades132 )
-            AddXadesReference( signedXml, hashAlgorithm, options );
+            AddXades132Reference( signedXml, hashAlgorithm, options );
         else if ( options?.Profile == SignatureProfile.Xades141 )
             AddXades141Reference( signedXml, hashAlgorithm, options );
 
@@ -339,7 +339,7 @@ public class XmlDigSig
         signedXml.AddReference( extRef );
 
         if ( options?.Profile == SignatureProfile.Xades132 )
-            AddXadesReference( signedXml, hashAlgorithm, options );
+            AddXades132Reference( signedXml, hashAlgorithm, options );
         else if ( options?.Profile == SignatureProfile.Xades141 )
             AddXades141Reference( signedXml, hashAlgorithm, options );
 
@@ -401,7 +401,7 @@ public class XmlDigSig
 
 
     /// <summary />
-    private static void AddXadesReference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions? options )
+    private static void AddXades132Reference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions? options )
     {
         if ( options?.Certificate is null )
             throw new InvalidOperationException( "Certificate is required for XAdES 1.3.2 profile." );
@@ -410,7 +410,7 @@ public class XmlDigSig
         signedXml.Signature.Id = sigId;
 
         var tempDoc = new XmlDocument { PreserveWhitespace = true };
-        var xadesElement = Xades132.BuildXadesObject( tempDoc, options.Certificate );
+        var xadesElement = Xades132.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId );
         xadesElement.SetAttribute( "Target", "#" + sigId );
 
         var signedPropsId = xadesElement
@@ -443,7 +443,7 @@ public class XmlDigSig
         signedXml.Signature.Id = sigId;
 
         var tempDoc = new XmlDocument { PreserveWhitespace = true };
-        var xadesElement = Xades141.BuildXadesObject( tempDoc, options.Certificate );
+        var xadesElement = Xades141.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId );
         xadesElement.SetAttribute( "Target", "#" + sigId );
 
         var signedPropsId = xadesElement

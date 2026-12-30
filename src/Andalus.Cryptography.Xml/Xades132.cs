@@ -12,7 +12,8 @@ public class Xades132
     /// <summary />
     public static XmlElement BuildXadesObject(
         XmlDocument document,
-        X509Certificate2 certificate )
+        X509Certificate2 certificate,
+        string? propertiesId )
     {
         if ( document.PreserveWhitespace == false )
             throw new InvalidOperationException( "Expected XML document to be initialized with PreserveWhitespace = true" );
@@ -23,9 +24,15 @@ public class Xades132
         /*
          * 
          */
+        string id = propertiesId ?? "xades-" + Guid.NewGuid().ToString();
+
+
+        /*
+         * 
+         */
         var elem = (XmlElement) document.ImportNode( _fragment.Value, true );
 
-        elem.SelectSingleNode( " //x132:SignedProperties/@Id ", XmlNs.Manager )!.Value = "xades-" + Guid.NewGuid().ToString();
+        elem.SelectSingleNode( " //x132:SignedProperties/@Id ", XmlNs.Manager )!.Value = id;
         elem.SelectSingleNode( " //x132:SigningTime ", XmlNs.Manager )!.InnerText = XmlConvert.ToString( DateTime.UtcNow, XmlDateTimeSerializationMode.Utc );
         elem.SelectSingleNode( " //ds:DigestValue ", XmlNs.Manager )!.InnerText = Convert.ToBase64String( bytes );
         elem.SelectSingleNode( " //ds:X509IssuerName ", XmlNs.Manager )!.InnerText = certificate.Issuer;

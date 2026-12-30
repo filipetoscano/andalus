@@ -10,6 +10,9 @@ public class XmlDigSigOptions
     public SignatureProfile Profile { get; set; } = SignatureProfile.XmlDigSig;
 
     /// <summary />
+    public string? PropertiesId { get; set; }
+
+    /// <summary />
     public XmlCanonicalization Canonicalization { get; set; } = XmlCanonicalization.XmlDsigExcC14NTransform;
 
     /// <summary />

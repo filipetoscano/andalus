@@ -36,7 +36,7 @@ public class Xades141Tests
 
         var b = _f.Get( keyType );
 
-        var elem = Xades141.BuildXadesObject( doc, b.Certificate );
+        var elem = Xades141.BuildXadesObject( doc, b.Certificate, null );
 
         Assert.NotNull( elem );
     }
