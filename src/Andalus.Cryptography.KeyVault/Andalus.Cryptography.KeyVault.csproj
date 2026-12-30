@@ -24,4 +24,8 @@
     <ProjectReference Include="..\Andalus.Cryptography\Andalus.Cryptography.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Andalus.Cryptography.KeyVault.Tests" />
+  </ItemGroup>
+
 </Project>

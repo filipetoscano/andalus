@@ -1,5 +1,4 @@
-﻿using Azure.Core;
-using Azure.Identity;
+﻿using Azure.Identity;
 using Azure.Security.KeyVault.Keys;
 using Azure.Security.KeyVault.Keys.Cryptography;
 using System.Security.Cryptography;
@@ -9,19 +8,22 @@ namespace Andalus.Cryptography.KeyVault;
 /// <summary />
 public class KeyVaultCryptoProvider : ICryptoProvider
 {
-    private readonly TokenCredential _credential;
     private readonly KeyClient _kc;
 
 
     /// <summary />
     public KeyVaultCryptoProvider( KeyVaultCryptoProviderOptions options )
     {
-        _credential = options.TokenCredential ?? new DefaultAzureCredential();
+        _kc = new KeyClient( options.VaultId, options.TokenCredential ?? new DefaultAzureCredential() );
+    }
 
-        _kc = new KeyClient(
-            options.VaultId,
-            _credential
-        );
+
+    /// <summary>
+    /// Provider over the given client: lets tests run against a fake Key Vault.
+    /// </summary>
+    internal KeyVaultCryptoProvider( KeyClient client )
+    {
+        _kc = client;
     }
 
 
@@ -30,19 +32,9 @@ public class KeyVaultCryptoProvider : ICryptoProvider
     {
         CheckHashAlgorithm( options.KeyType, options.ResolveHashAlgorithm() );
 
-        KeyVaultKey key = options.KeyType switch
-        {
-            KeyType.EcdsaP256 => await CreateEcKeyAsync( options, KeyCurveName.P256, cancellationToken ),
-            KeyType.EcdsaP384 => await CreateEcKeyAsync( options, KeyCurveName.P384, cancellationToken ),
-            KeyType.EcdsaP521 => await CreateEcKeyAsync( options, KeyCurveName.P521, cancellationToken ),
-            KeyType.EcdsaSecp256k1 => await CreateEcKeyAsync( options, KeyCurveName.P256K, cancellationToken ),
-
-            KeyType.Rsa2048 => await CreateRsaKeyAsync( options, 2048, cancellationToken ),
-            KeyType.Rsa3072 => await CreateRsaKeyAsync( options, 3072, cancellationToken ),
-            KeyType.Rsa4096 => await CreateRsaKeyAsync( options, 4096, cancellationToken ),
-
-            _ => throw new NotSupportedException( $"Key type '{options.KeyType}' is not supported." )
-        };
+        KeyVaultKey key = options.KeyType.Family() == KeyFamily.Ecdsa
+            ? await CreateEcKeyAsync( options, MapCurve( options.KeyType ), cancellationToken )
+            : await CreateRsaKeyAsync( options, MapKeySize( options.KeyType ), cancellationToken );
 
         return new KeyReference()
         {
@@ -81,17 +73,26 @@ public class KeyVaultCryptoProvider : ICryptoProvider
         var family = options.KeyType.Family();
         JsonWebKey jwk;
 
+        // From the PEM, so that any private key format is accepted: SEC1 and
+        // PKCS#1 (as created by KeyPair.CreateKey) as well as PKCS#8
         if ( family == KeyFamily.Ecdsa )
         {
             using var ecdsa = ECDsa.Create();
-            ecdsa.ImportPkcs8PrivateKey( keyPair.GetPrivateKeyBytes(), out _ );
+            ecdsa.ImportFromPem( keyPair.PrivatePem );
 
             jwk = new JsonWebKey( ecdsa, includePrivateParameters: true );
+
+            // Key Vault would import a key on another curve: every signature would then fail
+            if ( jwk.CurveName != MapCurve( options.KeyType ) )
+                throw new ArgumentException( $"Key pair is on curve {jwk.CurveName}, not that of {options.KeyType}.", nameof( keyPair ) );
         }
         else
         {
             using var rsa = RSA.Create();
-            rsa.ImportPkcs8PrivateKey( keyPair.GetPrivateKeyBytes(), out _ );
+            rsa.ImportFromPem( keyPair.PrivatePem );
+
+            if ( rsa.KeySize != MapKeySize( options.KeyType ) )
+                throw new ArgumentException( $"Key pair is a {rsa.KeySize}-bit RSA key, not {options.KeyType}.", nameof( keyPair ) );
 
             jwk = new JsonWebKey( rsa, includePrivateParameters: true );
         }
@@ -129,7 +130,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
 
         return new RemoveResult()
         {
-            CompleteAsync = op.WaitForCompletionAsync().AsTask(),
+            CompleteAsync = op.WaitForCompletionAsync( cancellationToken ).AsTask(),
         };
     }
 
@@ -191,7 +192,16 @@ public class KeyVaultCryptoProvider : ICryptoProvider
         if ( family == KeyFamily.Ecdsa )
         {
             CheckHashAlgorithm( key.KeyType, hashAlgorithm );
-            signBytes = SignatureFormat.ConvertDerToIeeeP1363( signBytes, key.KeyType.CurveOrder() );
+
+            // A signature which is not valid DER is simply not a valid signature
+            try
+            {
+                signBytes = SignatureFormat.ConvertDerToIeeeP1363( signBytes, key.KeyType.CurveOrder() );
+            }
+            catch ( ArgumentException )
+            {
+                return false;
+            }
         }
 
 
@@ -232,6 +242,27 @@ public class KeyVaultCryptoProvider : ICryptoProvider
             _ => null,
         };
     }
+
+
+    /// <summary />
+    private static KeyCurveName MapCurve( KeyType keyType ) => keyType switch
+    {
+        KeyType.EcdsaP256 => KeyCurveName.P256,
+        KeyType.EcdsaP384 => KeyCurveName.P384,
+        KeyType.EcdsaP521 => KeyCurveName.P521,
+        KeyType.EcdsaSecp256k1 => KeyCurveName.P256K,
+        _ => throw new NotSupportedException( $"Key type '{keyType}' is not supported." ),
+    };
+
+
+    /// <summary />
+    private static int MapKeySize( KeyType keyType ) => keyType switch
+    {
+        KeyType.Rsa2048 => 2048,
+        KeyType.Rsa3072 => 3072,
+        KeyType.Rsa4096 => 4096,
+        _ => throw new NotSupportedException( $"Key type '{keyType}' is not supported." ),
+    };
 
 
     /// <summary />

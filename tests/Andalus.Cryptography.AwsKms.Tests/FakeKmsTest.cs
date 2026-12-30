@@ -31,7 +31,7 @@ public class FakeKmsTest
 
         var key = await p.CreateKeyPairAsync( new KeyCreationOptions()
         {
-            KeyName = "invoices",
+            KeyName = "keys",
             KeyType = keyType,
             Tags = { [ "env" ] = "test" },
         }, ct );
@@ -39,7 +39,7 @@ public class FakeKmsTest
         var created = Assert.Single( kms.CreateKeyRequests );
         Assert.Equal( KeyUsageType.SIGN_VERIFY, created.KeyUsage );
         Assert.Equal( "env", Assert.Single( created.Tags ).TagKey );
-        Assert.Equal( "alias/invoices", Assert.Single( kms.Aliases ).AliasName );
+        Assert.Equal( "alias/keys", Assert.Single( kms.Aliases ).AliasName );
 
         await AssertSignVerifyAsync( p, key, new HashAlgorithmName( hash ), ct );
     }
