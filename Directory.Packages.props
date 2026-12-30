@@ -12,7 +12,7 @@
     <PackageVersion Include="BouncyHsm.Client" Version="2.4.0" />
     <PackageVersion Include="Google.Cloud.Kms.V1" Version="3.28.0" />
     <PackageVersion Include="Pkcs11Interop" Version="5.3.0" />
-    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
+    <PackageVersion Include="System.Security.Cryptography.Xml" Version="11.0.1" />
   </ItemGroup>
 
   <!-- Tools / hosting -->
