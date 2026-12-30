@@ -1,5 +1,6 @@
 ﻿using Org.BouncyCastle.Crypto.EC;
 using Org.BouncyCastle.Math;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace Andalus.Cryptography;
@@ -46,5 +47,56 @@ public static class Extensions
         };
 
         return CustomNamedCurves.GetByName( curveName ).N;
+    }
+
+
+    /// <summary>
+    /// Gets the default hash algorithm for a key type.
+    /// </summary>
+    /// <remarks>
+    /// For ECDSA, the hash matches the curve size. For RSA, SHA-256 is used for
+    /// every key size: RSA-3072 provides ~128-bit security, which SHA-256
+    /// already matches, and SHA-256 is what CAs and signature profiles expect.
+    /// </remarks>
+    public static HashAlgorithmName DefaultHashAlgorithm( this KeyType keyType )
+    {
+        return keyType switch
+        {
+            KeyType.EcdsaP256 or KeyType.EcdsaSecp256k1 => HashAlgorithmName.SHA256,
+            KeyType.EcdsaP384 => HashAlgorithmName.SHA384,
+            KeyType.EcdsaP521 => HashAlgorithmName.SHA512,
+
+            KeyType.Rsa2048 or KeyType.Rsa3072 or KeyType.Rsa4096 => HashAlgorithmName.SHA256,
+
+            _ => throw new NotSupportedException( $"Key type '{keyType}' is not supported." )
+        };
+    }
+
+
+    /// <summary>
+    /// Resolves the hash algorithm to sign with: the requested one when given,
+    /// otherwise the one the provider requires for the key, otherwise the key
+    /// type default.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The requested hash algorithm differs from the one the provider requires
+    /// for the key.
+    /// </exception>
+    public static HashAlgorithmName ResolveHashAlgorithm(
+        this ICryptoProvider provider,
+        KeyReference key,
+        HashAlgorithmName? requested = null )
+    {
+        var required = provider.GetRequiredHashAlgorithm( key );
+
+        if ( requested.HasValue == true && string.IsNullOrEmpty( requested.Value.Name ) == false )
+        {
+            if ( required.HasValue == true && required.Value != requested.Value )
+                throw new ArgumentException( $"Key '{key}' requires hash algorithm {required.Value.Name}, but {requested.Value.Name} was requested.", nameof( requested ) );
+
+            return requested.Value;
+        }
+
+        return required ?? key.KeyType.DefaultHashAlgorithm();
     }
 }

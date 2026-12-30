@@ -52,6 +52,10 @@ public class XmlSignCommand
     [Option( "-e|--enveloped", CommandOptionType.SingleValue, Description = "Enveloped signature placement" )]
     public string? EnvelopedPlacement { get; set; }
 
+    /// <summary />
+    [Option( "-n|--hash-algo", CommandOptionType.SingleValue, Description = "Hash algorithm name (default: the provider's required hash for the key, otherwise the key type default)" )]
+    public string? HashAlgorithm { get; set; }
+
 
     /// <summary />
     public int OnExecute()
@@ -82,7 +86,9 @@ public class XmlSignCommand
         /*
          * 
          */
-        var signed = XmlDigSig.Sign( this.SignatureType, doc, _crypto, this.KeyReference!, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        KeyReference key = this.KeyReference!;
+        var han = _crypto.ResolveHashAlgorithm( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
+        var signed = XmlDigSig.Sign( this.SignatureType, doc, _crypto, key, han, new XmlDigSigOptions()
         {
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.Issuer,
             Certificate = x509,

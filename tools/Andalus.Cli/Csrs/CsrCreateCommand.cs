@@ -1,6 +1,7 @@
 ﻿using Andalus.Cryptography;
 using McMaster.Extensions.CommandLineUtils;
 using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Andalus.Cli.Csrs;
@@ -35,6 +36,10 @@ public class CsrCreateCommand
     [Option( "-o|--output", CommandOptionType.SingleValue, Description = "Output filename" )]
     public string? OutputPath { get; set; }
 
+    /// <summary />
+    [Option( "-n|--hash-algo", CommandOptionType.SingleValue, Description = "Hash algorithm name (default: the provider's required hash for the key, otherwise the key type default)" )]
+    public string? HashAlgorithm { get; set; }
+
 
     /// <summary />
     public async Task<int> OnExecuteAsync()
@@ -42,7 +47,8 @@ public class CsrCreateCommand
         var json = File.ReadAllText( this.CsrData! );
         var data = JsonSerializer.Deserialize<CsrData>( json )!;
 
-        var csr = await CsrSigner.CreateAsync( _crypto, this.KeyReference!, data );
+        HashAlgorithmName? han = this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() );
+        var csr = await CsrSigner.CreateAsync( _crypto, this.KeyReference!, data, han );
 
 
         /*

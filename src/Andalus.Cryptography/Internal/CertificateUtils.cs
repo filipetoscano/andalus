@@ -36,22 +36,4 @@ internal class CertificateUtils
             };
         }
     }
-
-
-    /// <summary />
-    internal static HashAlgorithmName MapHashAlgorithm( KeyType keyType )
-    {
-        return keyType switch
-        {
-            KeyType.EcdsaP256 or KeyType.EcdsaSecp256k1 => HashAlgorithmName.SHA256,
-            KeyType.EcdsaP384 => HashAlgorithmName.SHA384,
-            KeyType.EcdsaP521 => HashAlgorithmName.SHA512,
-
-            KeyType.Rsa2048 => HashAlgorithmName.SHA256,
-            KeyType.Rsa3072 => HashAlgorithmName.SHA384,
-            KeyType.Rsa4096 => HashAlgorithmName.SHA512,
-
-            _ => throw new NotSupportedException( $"Key type '{keyType}' is not supported." )
-        };
-    }
 }

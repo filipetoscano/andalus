@@ -6,6 +6,7 @@ using Org.BouncyCastle.Pkcs;
 using Org.BouncyCastle.Security;
 using Org.BouncyCastle.X509;
 using Org.BouncyCastle.X509.Extension;
+using System.Security.Cryptography;
 
 namespace Andalus.Cryptography;
 
@@ -22,6 +23,7 @@ public class X509
         Pkcs10CertificationRequest csr,
         int validityDays = 365,
         Action<X509V3CertificateGenerator>? modify = null,
+        HashAlgorithmName? hashAlgorithm = null,
         CancellationToken cancellationToken = default )
     {
         /*
@@ -93,7 +95,8 @@ public class X509
         /* 
          * Sign
          */
-        var signatureFactory = new HsmSignatureFactory( provider, key, cancellationToken );
+        var han = provider.ResolveHashAlgorithm( key, hashAlgorithm );
+        var signatureFactory = new HsmSignatureFactory( provider, key, han, cancellationToken );
         var cert = certGenerator.Generate( signatureFactory );
 
 
@@ -114,6 +117,7 @@ public class X509
         Pkcs10CertificationRequest csr,
         int validityDays = 365,
         Action<X509V3CertificateGenerator>? modify = null,
+        HashAlgorithmName? hashAlgorithm = null,
         CancellationToken cancellationToken = default )
     {
         /*
@@ -193,7 +197,8 @@ public class X509
         /*
          * Sign with the CA's private key
          */
-        var signatureFactory = new HsmSignatureFactory( provider, key, cancellationToken );
+        var han = provider.ResolveHashAlgorithm( key, hashAlgorithm );
+        var signatureFactory = new HsmSignatureFactory( provider, key, han, cancellationToken );
         var cert = certGenerator.Generate( signatureFactory );
 
 

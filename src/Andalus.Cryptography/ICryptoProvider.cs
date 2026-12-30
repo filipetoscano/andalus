@@ -84,4 +84,20 @@ public interface ICryptoProvider
         ReadOnlyMemory<byte> signature,
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default );
+
+
+    /// <summary>
+    /// Gets the hash algorithm which the key is bound to, when the provider
+    /// only allows a single hash algorithm for the key.
+    /// </summary>
+    /// <param name="key">Key reference.</param>
+    /// <returns>
+    /// The required hash algorithm, or <c>null</c> when the caller is free to
+    /// choose the hash algorithm on each signature.
+    /// </returns>
+    /// <remarks>
+    /// Examples: Google Cloud KMS binds the hash to the key version algorithm,
+    /// and Azure Key Vault pairs each ECDSA curve with a single hash.
+    /// </remarks>
+    HashAlgorithmName? GetRequiredHashAlgorithm( KeyReference key ) => null;
 }

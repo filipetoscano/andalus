@@ -202,27 +202,39 @@ public class KeyVaultCryptoProvider : ICryptoProvider
     }
 
 
-    /// <summary>
-    /// For ECDsa keys, KeyVault follows RFC 7518 (JWA) where the ES* algorithms pair
-    /// the key/curve with the hash algorithm.
-    /// </summary>
+    /// <inheritdoc />
     /// <remarks>
-    /// This is not the case with RSA, where any hash can be used regardless of the
-    /// key size.
+    /// For ECDsa keys, KeyVault follows RFC 7518 (JWA) where the ES* algorithms pair
+    /// the key/curve with the hash algorithm. This is not the case with RSA, where
+    /// any hash can be used regardless of the key size.
     /// </remarks>
-    private void CheckHashAlgorithm( KeyType keyType, HashAlgorithmName hashAlgorithm )
+    public HashAlgorithmName? GetRequiredHashAlgorithm( KeyReference key )
     {
-        if ( keyType == KeyType.EcdsaP256 && hashAlgorithm.Name != "SHA256" )
-            throw new ArgumentOutOfRangeException( "KeyVault requires SHA-256 for EcdsaP256 keys" );
+        return MapRequiredHashAlgorithm( key.KeyType );
+    }
 
-        if ( keyType == KeyType.EcdsaSecp256k1 && hashAlgorithm.Name != "SHA256" )
-            throw new ArgumentOutOfRangeException( "KeyVault requires SHA-256 for EcdsaSecp256k1 keys" );
 
-        if ( keyType == KeyType.EcdsaP384 && hashAlgorithm.Name != "SHA384" )
-            throw new ArgumentOutOfRangeException( "KeyVault requires SHA-384 for EcdsaP384 keys" );
+    /// <summary />
+    private static HashAlgorithmName? MapRequiredHashAlgorithm( KeyType keyType )
+    {
+        return keyType switch
+        {
+            KeyType.EcdsaP256 => HashAlgorithmName.SHA256,
+            KeyType.EcdsaSecp256k1 => HashAlgorithmName.SHA256,
+            KeyType.EcdsaP384 => HashAlgorithmName.SHA384,
+            KeyType.EcdsaP521 => HashAlgorithmName.SHA512,
+            _ => null,
+        };
+    }
 
-        if ( keyType == KeyType.EcdsaP521 && hashAlgorithm.Name != "SHA512" )
-            throw new ArgumentOutOfRangeException( "KeyVault requires SHA-512 for EcdsaP521 keys" );
+
+    /// <summary />
+    private static void CheckHashAlgorithm( KeyType keyType, HashAlgorithmName hashAlgorithm )
+    {
+        var required = MapRequiredHashAlgorithm( keyType );
+
+        if ( required.HasValue == true && required.Value != hashAlgorithm )
+            throw new ArgumentOutOfRangeException( nameof( hashAlgorithm ), hashAlgorithm.Name, $"KeyVault requires {required.Value.Name} for {keyType} keys" );
     }
 
 

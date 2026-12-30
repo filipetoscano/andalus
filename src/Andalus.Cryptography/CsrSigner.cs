@@ -3,6 +3,7 @@ using Org.BouncyCastle.Asn1;
 using Org.BouncyCastle.Asn1.Pkcs;
 using Org.BouncyCastle.Asn1.X509;
 using Org.BouncyCastle.Pkcs;
+using System.Security.Cryptography;
 
 namespace Andalus.Cryptography;
 
@@ -10,14 +11,23 @@ namespace Andalus.Cryptography;
 public class CsrSigner
 {
     /// <summary />
+    /// <param name="provider">Crypto provider.</param>
+    /// <param name="key">Key reference.</param>
+    /// <param name="data">Subject and attributes.</param>
+    /// <param name="hashAlgorithm">
+    /// Hash algorithm to sign with. When <c>null</c>, the provider's required
+    /// hash for the key is used, otherwise the key type default.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     public static async Task<Pkcs10CertificationRequest> CreateAsync(
         ICryptoProvider provider, KeyReference key,
         CsrData data,
+        HashAlgorithmName? hashAlgorithm = null,
         CancellationToken cancellationToken = default )
     {
         var subject = BuildSubject( data );
-        var hashAlgorithm = CertificateUtils.MapHashAlgorithm( key.KeyType );
-        var signatureAlgorithm = CertificateUtils.MapSignatureAlgorithm( key.KeyType, hashAlgorithm );
+        var han = provider.ResolveHashAlgorithm( key, hashAlgorithm );
+        var signatureAlgorithm = CertificateUtils.MapSignatureAlgorithm( key.KeyType, han );
 
         // Retrieve the public key from the HSM
         var publicKeyBytes = await provider.GetPublicKeyAsync( key, cancellationToken );
@@ -31,10 +41,10 @@ public class CsrSigner
 
         // Hash the TBS locally
         var tbsBytes = requestInfo.GetDerEncoded();
-        var hash = HashUtils.HashData( hashAlgorithm, tbsBytes );
+        var hash = HashUtils.HashData( han, tbsBytes );
 
         // Sign via the HSM (abstraction always returns DER signature)
-        var signResult = await provider.SignHashAsync( key, hash, hashAlgorithm, cancellationToken );
+        var signResult = await provider.SignHashAsync( key, hash, han, cancellationToken );
 
         // Assemble the final PKCS#10 structure
         var csrSequence = new DerSequence(

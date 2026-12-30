@@ -116,6 +116,11 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default )
     {
+        var required = MapRequiredHashAlgorithm( key.KeyType );
+
+        if ( hashAlgorithm != required )
+            throw new ArgumentException( $"Google KMS key '{key}' only signs {required.Name} digests, but {hashAlgorithm.Name} was given.", nameof( hashAlgorithm ) );
+
         var versionName = CryptoKeyVersionName.Parse( key.KeyId );
 
         var digest = WrapDigest( hash, hashAlgorithm );
@@ -172,6 +177,38 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
                 hashAlgorithm,
                 RSASignaturePadding.Pkcs1 );
         }
+    }
+
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The hash is part of the key version algorithm, which is chosen from the
+    /// key type when the key is created (see <see cref="MapKeyType" />).
+    /// </remarks>
+    public HashAlgorithmName? GetRequiredHashAlgorithm( KeyReference key )
+    {
+        return MapRequiredHashAlgorithm( key.KeyType );
+    }
+
+
+    /// <summary>
+    /// Hash algorithm bound to the key version algorithm which
+    /// <see cref="MapKeyType" /> creates: the two must be kept in step.
+    /// </summary>
+    private static HashAlgorithmName MapRequiredHashAlgorithm( KeyType keyType )
+    {
+        return keyType switch
+        {
+            KeyType.EcdsaP256 => HashAlgorithmName.SHA256,
+            KeyType.EcdsaP384 => HashAlgorithmName.SHA384,
+            KeyType.EcdsaSecp256k1 => HashAlgorithmName.SHA256,
+
+            KeyType.Rsa2048 => HashAlgorithmName.SHA256,
+            KeyType.Rsa3072 => HashAlgorithmName.SHA256,
+            KeyType.Rsa4096 => HashAlgorithmName.SHA512,
+
+            _ => throw new NotSupportedException( $"Key type '{keyType}' is not supported." )
+        };
     }
 
 

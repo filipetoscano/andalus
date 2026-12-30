@@ -1,4 +1,5 @@
-﻿using Net.Pkcs11Interop.Common;
+﻿using Andalus.Cryptography.Internal;
+using Net.Pkcs11Interop.Common;
 using Net.Pkcs11Interop.HighLevelAPI;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
@@ -134,7 +135,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         var ckm = MapSignMechanism( key.KeyType );
 
         using var mechanism = _factories.MechanismFactory.Create( ckm );
-        var raw = session.Sign( mechanism, handle, hash.ToArray() );
+        var raw = session.Sign( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ) );
 
         // CKM_ECDSA returns IEEE P1363; normalize to DER
         byte[] signature = key.KeyType.Family() == KeyFamily.Ecdsa
@@ -168,7 +169,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             : signature.ToArray();
 
         using var mechanism = _factories.MechanismFactory.Create( ckm );
-        session.Verify( mechanism, handle, hash.ToArray(), signBytes, out bool isValid );
+        session.Verify( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ), signBytes, out bool isValid );
 
         return Task.FromResult( isValid );
     }
@@ -338,7 +339,8 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
     /// <summary>
     /// CKM_ECDSA: signs a raw hash, no internal hashing.
-    /// CKM_RSA_PKCS: PKCS#1 v1.5 sign with DigestInfo wrapping.
+    /// CKM_RSA_PKCS: PKCS#1 v1.5 padding of the raw input, which must already be
+    /// a DER DigestInfo (see <see cref="ToSignInput" />).
     /// </summary>
     private static CKM MapSignMechanism( KeyType keyType ) => keyType.Family() switch
     {
@@ -347,6 +349,20 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         _ => throw new NotSupportedException( $"'{keyType}' is not supported." )
     };
 
+
+
+    /// <summary>
+    /// Input for the sign/verify mechanism: CKM_RSA_PKCS does not add the
+    /// DigestInfo, so for RSA the hash is wrapped with its algorithm identifier.
+    /// This is what lets the caller choose any hash for an RSA key.
+    /// </summary>
+    private static byte[] ToSignInput( KeyType keyType, ReadOnlyMemory<byte> hash, HashAlgorithmName hashAlgorithm )
+    {
+        if ( keyType.Family() == KeyFamily.Rsa )
+            return DigestInfo.Encode( hashAlgorithm, hash.Span );
+
+        return hash.ToArray();
+    }
 
 
     /// <summary />

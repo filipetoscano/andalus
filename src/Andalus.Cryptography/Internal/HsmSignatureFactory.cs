@@ -16,11 +16,12 @@ internal sealed class HsmSignatureFactory : ISignatureFactory
     public HsmSignatureFactory(
         ICryptoProvider provider,
         KeyReference key,
+        HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken )
     {
         _provider = provider;
         _key = key;
-        _hashAlgorithmName = CertificateUtils.MapHashAlgorithm( key.KeyType );
+        _hashAlgorithmName = hashAlgorithm;
         _cancellationToken = cancellationToken;
     }
 

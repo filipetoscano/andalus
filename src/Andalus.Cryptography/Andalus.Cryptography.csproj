@@ -19,4 +19,9 @@
     <PackageReference Include="BouncyCastle.Cryptography" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Andalus.Cryptography.Pkcs11" />
+    <InternalsVisibleTo Include="Andalus.Cryptography.Tests" />
+  </ItemGroup>
+
 </Project>

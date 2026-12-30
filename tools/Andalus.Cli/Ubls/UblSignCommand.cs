@@ -52,6 +52,10 @@ public class UblSignCommand
     [Option( "-o|--output", CommandOptionType.SingleValue, Description = "Output filename" )]
     public string? OutputPath { get; set; }
 
+    /// <summary />
+    [Option( "-n|--hash-algo", CommandOptionType.SingleValue, Description = "Hash algorithm name (default: the provider's required hash for the key, otherwise the key type default)" )]
+    public string? HashAlgorithm { get; set; }
+
 
     /// <summary />
     public int OnExecute()
@@ -75,7 +79,9 @@ public class UblSignCommand
         /*
          * 
          */
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _crypto, this.KeyReference!, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        KeyReference key = this.KeyReference!;
+        var han = _crypto.ResolveHashAlgorithm( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
+        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _crypto, key, han, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.Xades132,
             Canonicalization = XmlCanonicalization.XmlDsigC14N11Transform,
