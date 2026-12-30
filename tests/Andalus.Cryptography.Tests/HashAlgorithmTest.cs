@@ -73,9 +73,9 @@ public class HashAlgorithmTest
             KeyType = KeyType.Rsa2048,
         }, ct );
 
-        Assert.Equal( HashAlgorithmName.SHA512, p.ResolveHashAlgorithm( key ) );
-        Assert.Equal( HashAlgorithmName.SHA512, p.ResolveHashAlgorithm( key, HashAlgorithmName.SHA512 ) );
-        Assert.Throws<ArgumentException>( () => p.ResolveHashAlgorithm( key, HashAlgorithmName.SHA256 ) );
+        Assert.Equal( HashAlgorithmName.SHA512, await p.ResolveHashAlgorithmAsync( key, cancellationToken: ct ) );
+        Assert.Equal( HashAlgorithmName.SHA512, await p.ResolveHashAlgorithmAsync( key, HashAlgorithmName.SHA512, ct ) );
+        await Assert.ThrowsAsync<ArgumentException>( async () => await p.ResolveHashAlgorithmAsync( key, HashAlgorithmName.SHA256, ct ) );
 
         var csr = await CsrSigner.CreateAsync( p, key, new CsrData() { CommonName = "Bound" }, cancellationToken: ct );
         Assert.Equal( PkcsObjectIdentifiers.Sha512WithRsaEncryption.Id, csr.SignatureAlgorithm.Algorithm.Id );
@@ -94,9 +94,49 @@ public class HashAlgorithmTest
             KeyType = KeyType.Rsa3072,
         }, ct );
 
-        Assert.Null( p.GetRequiredHashAlgorithm( key ) );
-        Assert.Equal( HashAlgorithmName.SHA256, p.ResolveHashAlgorithm( key ) );
-        Assert.Equal( HashAlgorithmName.SHA384, p.ResolveHashAlgorithm( key, HashAlgorithmName.SHA384 ) );
+        Assert.Null( await p.GetRequiredHashAlgorithmAsync( key, ct ) );
+        Assert.Equal( HashAlgorithmName.SHA256, await p.ResolveHashAlgorithmAsync( key, cancellationToken: ct ) );
+        Assert.Equal( HashAlgorithmName.SHA384, await p.ResolveHashAlgorithmAsync( key, HashAlgorithmName.SHA384, ct ) );
+    }
+
+
+    /// <summary />
+    [Theory]
+    [InlineData( KeyType.Rsa4096, null, "SHA256" )]
+    [InlineData( KeyType.Rsa4096, "SHA512", "SHA512" )]
+    [InlineData( KeyType.EcdsaP384, null, "SHA384" )]
+    [InlineData( KeyType.EcdsaP256, "SHA384", "SHA384" )]
+    public void CreationOptionsResolveHashAlgorithm( KeyType keyType, string? hash, string expected )
+    {
+        var options = new KeyCreationOptions()
+        {
+            KeyName = "Options",
+            KeyType = keyType,
+            HashAlgorithm = hash is null ? null : new HashAlgorithmName( hash ),
+        };
+
+        Assert.Equal( expected, options.ResolveHashAlgorithm().Name );
+    }
+
+
+    /// <summary />
+    [Theory]
+    [InlineData( "MD5" )]
+    [InlineData( "SHA1" )]
+    [InlineData( "SHA3_256" )]
+    public async Task CreationRejectsUnsupportedHash( string hash )
+    {
+        var options = new KeyCreationOptions()
+        {
+            KeyName = nameof( CreationRejectsUnsupportedHash ),
+            KeyType = KeyType.Rsa2048,
+            HashAlgorithm = new HashAlgorithmName( hash ),
+        };
+
+        Assert.Throws<NotSupportedException>( () => options.ResolveHashAlgorithm() );
+
+        var p = new MemoryCryptoProvider();
+        await Assert.ThrowsAsync<NotSupportedException>( () => p.CreateKeyPairAsync( options, TestContext.Current.CancellationToken ) );
     }
 
 
@@ -163,6 +203,7 @@ public class HashAlgorithmTest
     /// </summary>
     private sealed class BoundHashProvider : MemoryCryptoProvider, ICryptoProvider
     {
-        public HashAlgorithmName? GetRequiredHashAlgorithm( KeyReference key ) => HashAlgorithmName.SHA512;
+        public ValueTask<HashAlgorithmName?> GetRequiredHashAlgorithmAsync( KeyReference key, CancellationToken cancellationToken = default )
+            => ValueTask.FromResult<HashAlgorithmName?>( HashAlgorithmName.SHA512 );
     }
 }

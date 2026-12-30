@@ -1,6 +1,7 @@
 ﻿using Andalus.Cryptography;
 using McMaster.Extensions.CommandLineUtils;
 using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
 
 namespace Andalus.Cli.Keys;
 
@@ -28,6 +29,10 @@ public class KeyCreateCommand
     [Option( "-t|--type", CommandOptionType.SingleValue, Description = "" )]
     public KeyType KeyType { get; set; } = KeyType.EcdsaSecp256k1;
 
+    /// <summary />
+    [Option( "-n|--hash-algo", CommandOptionType.SingleValue, Description = "Hash algorithm the key must be able to sign with (default: the key type default)" )]
+    public string? HashAlgorithm { get; set; }
+
 
     /// <summary />
     public async Task<int> OnExecuteAsync()
@@ -36,6 +41,7 @@ public class KeyCreateCommand
         {
             KeyName = this.KeyName!,
             KeyType = this.KeyType,
+            HashAlgorithm = this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ),
             Exportable = false,
         } );
 

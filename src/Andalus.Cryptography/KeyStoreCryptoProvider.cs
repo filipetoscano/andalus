@@ -44,6 +44,9 @@ public class KeyStoreCryptoProvider : ICryptoProvider
         KeyPair keyPair,
         CancellationToken cancellationToken = default )
     {
+        // Any hash can be used on each signature: only check that it is supported
+        _ = options.ResolveHashAlgorithm();
+
         var rec = new KeypairRecord()
         {
             KeyId = Guid.NewGuid().ToString(),

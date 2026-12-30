@@ -26,7 +26,7 @@ public class CsrSigner
         CancellationToken cancellationToken = default )
     {
         var subject = BuildSubject( data );
-        var han = provider.ResolveHashAlgorithm( key, hashAlgorithm );
+        var han = await provider.ResolveHashAlgorithmAsync( key, hashAlgorithm, cancellationToken );
         var signatureAlgorithm = CertificateUtils.MapSignatureAlgorithm( key.KeyType, han );
 
         // Retrieve the public key from the HSM

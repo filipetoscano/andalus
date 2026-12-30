@@ -28,6 +28,8 @@ public class KeyVaultCryptoProvider : ICryptoProvider
     /// <inheritdoc />
     public async Task<KeyReference> CreateKeyPairAsync( KeyCreationOptions options, CancellationToken cancellationToken = default )
     {
+        CheckHashAlgorithm( options.KeyType, options.ResolveHashAlgorithm() );
+
         KeyVaultKey key = options.KeyType switch
         {
             KeyType.EcdsaP256 => await CreateEcKeyAsync( options, KeyCurveName.P256, cancellationToken ),
@@ -74,6 +76,8 @@ public class KeyVaultCryptoProvider : ICryptoProvider
     /// <inheritdoc />
     public async Task<KeyReference> ImportKeyPairAsync( KeyCreationOptions options, KeyPair keyPair, CancellationToken cancellationToken = default )
     {
+        CheckHashAlgorithm( options.KeyType, options.ResolveHashAlgorithm() );
+
         var family = options.KeyType.Family();
         JsonWebKey jwk;
 
@@ -208,9 +212,11 @@ public class KeyVaultCryptoProvider : ICryptoProvider
     /// the key/curve with the hash algorithm. This is not the case with RSA, where
     /// any hash can be used regardless of the key size.
     /// </remarks>
-    public HashAlgorithmName? GetRequiredHashAlgorithm( KeyReference key )
+    public ValueTask<HashAlgorithmName?> GetRequiredHashAlgorithmAsync(
+        KeyReference key,
+        CancellationToken cancellationToken = default )
     {
-        return MapRequiredHashAlgorithm( key.KeyType );
+        return ValueTask.FromResult( MapRequiredHashAlgorithm( key.KeyType ) );
     }
 
 

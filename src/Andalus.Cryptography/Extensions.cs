@@ -82,12 +82,13 @@ public static class Extensions
     /// The requested hash algorithm differs from the one the provider requires
     /// for the key.
     /// </exception>
-    public static HashAlgorithmName ResolveHashAlgorithm(
+    public static async ValueTask<HashAlgorithmName> ResolveHashAlgorithmAsync(
         this ICryptoProvider provider,
         KeyReference key,
-        HashAlgorithmName? requested = null )
+        HashAlgorithmName? requested = null,
+        CancellationToken cancellationToken = default )
     {
-        var required = provider.GetRequiredHashAlgorithm( key );
+        var required = await provider.GetRequiredHashAlgorithmAsync( key, cancellationToken );
 
         if ( requested.HasValue == true && string.IsNullOrEmpty( requested.Value.Name ) == false )
         {
@@ -98,5 +99,26 @@ public static class Extensions
         }
 
         return required ?? key.KeyType.DefaultHashAlgorithm();
+    }
+
+
+    /// <summary>
+    /// Resolves the hash algorithm which a key being created or imported must
+    /// be able to sign with: <see cref="KeyCreationOptions.HashAlgorithm" /> when
+    /// given, otherwise the key type default.
+    /// </summary>
+    /// <exception cref="NotSupportedException">
+    /// The hash algorithm is not SHA-256, SHA-384 or SHA-512.
+    /// </exception>
+    public static HashAlgorithmName ResolveHashAlgorithm( this KeyCreationOptions options )
+    {
+        var han = options.HashAlgorithm is { Name.Length: > 0 } requested
+            ? requested
+            : options.KeyType.DefaultHashAlgorithm();
+
+        if ( han.Name is not ( "SHA256" or "SHA384" or "SHA512" ) )
+            throw new NotSupportedException( $"Hash algorithm '{han.Name}' is not supported: use SHA256, SHA384 or SHA512." );
+
+        return han;
     }
 }

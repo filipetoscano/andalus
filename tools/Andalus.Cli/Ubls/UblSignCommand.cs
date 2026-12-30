@@ -58,7 +58,7 @@ public class UblSignCommand
 
 
     /// <summary />
-    public int OnExecute()
+    public async Task<int> OnExecuteAsync()
     {
         var doc = new XmlDocument();
         doc.PreserveWhitespace = true;
@@ -80,7 +80,7 @@ public class UblSignCommand
          * 
          */
         KeyReference key = this.KeyReference!;
-        var han = _crypto.ResolveHashAlgorithm( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
+        var han = await _crypto.ResolveHashAlgorithmAsync( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
         var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _crypto, key, han, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.Xades132,

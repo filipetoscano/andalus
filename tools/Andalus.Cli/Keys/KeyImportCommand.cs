@@ -1,6 +1,7 @@
 ﻿using Andalus.Cryptography;
 using McMaster.Extensions.CommandLineUtils;
 using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
 
 namespace Andalus.Cli.Keys;
 
@@ -37,6 +38,10 @@ public class KeyImportCommand
     [FileExists]
     public string? PrivateKeyPath { get; set; }
 
+    /// <summary />
+    [Option( "-n|--hash-algo", CommandOptionType.SingleValue, Description = "Hash algorithm the key must be able to sign with (default: the key type default)" )]
+    public string? HashAlgorithm { get; set; }
+
 
     /// <summary />
     public async Task<int> OnExecuteAsync()
@@ -62,6 +67,7 @@ public class KeyImportCommand
         {
             KeyName = this.KeyName!,
             KeyType = this.KeyType,
+            HashAlgorithm = this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ),
             Exportable = false,
             HardwareProtected = true,
         }, new KeyPair()

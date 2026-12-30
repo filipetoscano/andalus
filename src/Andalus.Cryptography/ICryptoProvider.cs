@@ -12,6 +12,9 @@ public interface ICryptoProvider
     /// <summary>
     /// Creates a new key pair in the HSM.
     /// </summary>
+    /// <remarks>
+    /// Honours <see cref="KeyCreationOptions.HashAlgorithm" />: see its remarks.
+    /// </remarks>
     /// <param name="options">Key creation options.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Key reference.</returns>
@@ -34,6 +37,9 @@ public interface ICryptoProvider
     /// <summary>
     /// Imports a keypair into the HSM.
     /// </summary>
+    /// <remarks>
+    /// Honours <see cref="KeyCreationOptions.HashAlgorithm" />: see its remarks.
+    /// </remarks>
     /// <param name="options">Key creation options.</param>
     /// <param name="keyPair">Public/private key pair.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -91,13 +97,17 @@ public interface ICryptoProvider
     /// only allows a single hash algorithm for the key.
     /// </summary>
     /// <param name="key">Key reference.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// The required hash algorithm, or <c>null</c> when the caller is free to
     /// choose the hash algorithm on each signature.
     /// </returns>
     /// <remarks>
     /// Examples: Google Cloud KMS binds the hash to the key version algorithm,
-    /// and Azure Key Vault pairs each ECDSA curve with a single hash.
+    /// which it reads from the service; Azure Key Vault pairs each ECDSA curve
+    /// with a single hash.
     /// </remarks>
-    HashAlgorithmName? GetRequiredHashAlgorithm( KeyReference key ) => null;
+    ValueTask<HashAlgorithmName?> GetRequiredHashAlgorithmAsync(
+        KeyReference key,
+        CancellationToken cancellationToken = default ) => default;
 }

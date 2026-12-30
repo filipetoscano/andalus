@@ -42,6 +42,9 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         KeyCreationOptions options,
         CancellationToken cancellationToken = default )
     {
+        // The hash is wrapped in a DigestInfo on each signature: only check that it is supported
+        _ = options.ResolveHashAlgorithm();
+
         using var session = OpenUserSession( SessionType.ReadWrite );
 
         var (publicHandle, privateHandle) = options.KeyType.Family() == KeyFamily.Ecdsa

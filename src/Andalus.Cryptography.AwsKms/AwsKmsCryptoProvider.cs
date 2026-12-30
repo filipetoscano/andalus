@@ -24,6 +24,9 @@ public class AwsKmsCryptoProvider : ICryptoProvider
         KeyCreationOptions options,
         CancellationToken cancellationToken = default )
     {
+        // The signing algorithm is chosen on each request: only check that the hash is supported
+        _ = options.ResolveHashAlgorithm();
+
         var keySpec = MapKeyType( options.KeyType );
 
         var request = new CreateKeyRequest
@@ -72,6 +75,9 @@ public class AwsKmsCryptoProvider : ICryptoProvider
         KeyPair keyPair,
         CancellationToken cancellationToken = default )
     {
+        // The signing algorithm is chosen on each request: only check that the hash is supported
+        _ = options.ResolveHashAlgorithm();
+
         var keySpec = MapKeyType( options.KeyType );
         var family = options.KeyType.Family();
 

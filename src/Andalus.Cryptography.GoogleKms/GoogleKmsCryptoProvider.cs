@@ -1,7 +1,10 @@
-﻿using Google.Cloud.Kms.V1;
+﻿using Andalus.Cryptography.Internal;
+using Google.Cloud.Kms.V1;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using Algorithm = Google.Cloud.Kms.V1.CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm;
 
 namespace Andalus.Cryptography.GoogleKms;
 
@@ -10,6 +13,12 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 {
     private readonly KeyManagementServiceClient _kms;
     private readonly KeyRingName _keyRing;
+
+    /// <summary>
+    /// Algorithm of each key version, by version resource name. A version's
+    /// algorithm never changes, so entries never need to be invalidated.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, Algorithm> _algorithms = new();
 
 
     /// <summary />
@@ -29,7 +38,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         KeyCreationOptions options,
         CancellationToken cancellationToken = default )
     {
-        var algorithm = MapKeyType( options.KeyType );
+        var algorithm = MapKeyAlgorithm( options.KeyType, options.ResolveHashAlgorithm() );
         var protection = ProtectionLevel.Hsm;
 
         var cryptoKey = new CryptoKey
@@ -75,11 +84,15 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         }
         while ( version.State == CryptoKeyVersion.Types.CryptoKeyVersionState.PendingGeneration );
 
-        return new KeyReference
+        var keyRef = new KeyReference
         {
             KeyId = versionName.ToString(),
             KeyType = options.KeyType,
         };
+
+        Remember( keyRef, version.Algorithm );
+
+        return keyRef;
     }
 
 
@@ -98,6 +111,8 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
     /// <inheritdoc />
     public Task<KeyReference> ImportKeyPairAsync( KeyCreationOptions options, KeyPair keyPair, CancellationToken cancellationToken = default )
     {
+        // TODO: when implemented, create the import job's key with
+        // MapKeyAlgorithm( options.KeyType, options.ResolveHashAlgorithm() ), as CreateKeyPairAsync does.
         throw new NotImplementedException();
     }
 
@@ -116,18 +131,25 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default )
     {
-        var required = MapRequiredHashAlgorithm( key.KeyType );
+        var algorithm = await GetAlgorithmAsync( key, cancellationToken );
+        var required = DescribeAlgorithm( algorithm ).HashAlgorithm;
 
-        if ( hashAlgorithm != required )
-            throw new ArgumentException( $"Google KMS key '{key}' only signs {required.Name} digests, but {hashAlgorithm.Name} was given.", nameof( hashAlgorithm ) );
+        if ( required.HasValue == true && required.Value != hashAlgorithm )
+            throw new ArgumentException( $"Google KMS key '{key}' only signs {required.Value.Name} digests, but {hashAlgorithm.Name} was given.", nameof( hashAlgorithm ) );
 
-        var versionName = CryptoKeyVersionName.Parse( key.KeyId );
+        var request = new AsymmetricSignRequest()
+        {
+            CryptoKeyVersionName = CryptoKeyVersionName.Parse( key.KeyId ),
+        };
 
-        var digest = WrapDigest( hash, hashAlgorithm );
+        // Raw PKCS#1 keys apply the padding only: the caller supplies the DigestInfo
+        if ( required.HasValue == true )
+            request.Digest = WrapDigest( hash, hashAlgorithm );
+        else
+            request.Data = ByteString.CopyFrom( DigestInfo.Encode( hashAlgorithm, hash.Span ) );
 
         var response = await _kms.AsymmetricSignAsync(
-            versionName,
-            digest,
+            request,
             cancellationToken.ToCallSettings() );
 
         return new SignResult
@@ -153,6 +175,9 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         var publicKey = await _kms.GetPublicKeyAsync(
             versionName,
             cancellationToken.ToCallSettings() );
+
+        // Rejects PSS keys and a mismatched key type, and fills the cache
+        Remember( key, publicKey.Algorithm );
 
         var pemBytes = ConvertPemToBytes( publicKey.Pem );
 
@@ -182,51 +207,134 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 
     /// <inheritdoc />
     /// <remarks>
-    /// The hash is part of the key version algorithm, which is chosen from the
-    /// key type when the key is created (see <see cref="MapKeyType" />).
+    /// The hash is part of the key version algorithm, which is read from the
+    /// service (once per key version) rather than inferred from the key type:
+    /// keys created outside this library are reported correctly. Raw PKCS#1
+    /// keys have no required hash.
     /// </remarks>
-    public HashAlgorithmName? GetRequiredHashAlgorithm( KeyReference key )
+    public async ValueTask<HashAlgorithmName?> GetRequiredHashAlgorithmAsync(
+        KeyReference key,
+        CancellationToken cancellationToken = default )
     {
-        return MapRequiredHashAlgorithm( key.KeyType );
+        var algorithm = await GetAlgorithmAsync( key, cancellationToken );
+
+        return DescribeAlgorithm( algorithm ).HashAlgorithm;
     }
 
 
     /// <summary>
-    /// Hash algorithm bound to the key version algorithm which
-    /// <see cref="MapKeyType" /> creates: the two must be kept in step.
+    /// Gets the algorithm of the key version, from the cache or the service.
     /// </summary>
-    private static HashAlgorithmName MapRequiredHashAlgorithm( KeyType keyType )
+    /// <remarks>
+    /// Read from the public key rather than the key version: GetPublicKey only
+    /// needs <c>cloudkms.cryptoKeyVersions.viewPublicKey</c> (as in
+    /// <c>roles/cloudkms.signerVerifier</c>), which signing callers already need
+    /// for CSRs and verification, while GetCryptoKeyVersion needs <c>.get</c>.
+    /// </remarks>
+    private async ValueTask<Algorithm> GetAlgorithmAsync( KeyReference key, CancellationToken cancellationToken )
     {
-        return keyType switch
+        if ( _algorithms.TryGetValue( key.KeyId, out var algorithm ) == true )
         {
-            KeyType.EcdsaP256 => HashAlgorithmName.SHA256,
-            KeyType.EcdsaP384 => HashAlgorithmName.SHA384,
-            KeyType.EcdsaSecp256k1 => HashAlgorithmName.SHA256,
+            CheckKeyType( key, algorithm );
+            return algorithm;
+        }
 
-            KeyType.Rsa2048 => HashAlgorithmName.SHA256,
-            KeyType.Rsa3072 => HashAlgorithmName.SHA256,
-            KeyType.Rsa4096 => HashAlgorithmName.SHA512,
+        var publicKey = await _kms.GetPublicKeyAsync(
+            CryptoKeyVersionName.Parse( key.KeyId ),
+            cancellationToken.ToCallSettings() );
 
-            _ => throw new NotSupportedException( $"Key type '{keyType}' is not supported." )
-        };
+        return Remember( key, publicKey.Algorithm );
     }
 
 
-    /// <summary />
-    private static CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm MapKeyType( KeyType keyType )
+    /// <summary>
+    /// Checks the algorithm against the key reference, then caches it.
+    /// </summary>
+    private Algorithm Remember( KeyReference key, Algorithm algorithm )
     {
-        return keyType switch
+        CheckKeyType( key, algorithm );
+        _algorithms[ key.KeyId ] = algorithm;
+
+        return algorithm;
+    }
+
+
+    /// <summary>
+    /// Rejects a key reference whose key type does not match the key version.
+    /// </summary>
+    private static void CheckKeyType( KeyReference key, Algorithm algorithm )
+    {
+        var actual = DescribeAlgorithm( algorithm ).KeyType;
+
+        if ( actual != key.KeyType )
+            throw new ArgumentException( $"Key reference '{key}' is for a {key.KeyType} key, but the Google KMS key version is {algorithm} ({actual}).", nameof( key ) );
+    }
+
+
+    /// <summary>
+    /// Signing algorithms which this provider supports, with the key type and
+    /// the hash which each binds the key to (<c>null</c>: raw PKCS#1, any hash).
+    /// </summary>
+    /// <remarks>
+    /// Single source for both directions: creating a key (<see cref="MapKeyAlgorithm" />)
+    /// and reading one (<see cref="DescribeAlgorithm" />).
+    /// </remarks>
+    private static readonly Dictionary<Algorithm, (KeyType KeyType, HashAlgorithmName? HashAlgorithm)> _supported = new()
+    {
+        [ Algorithm.EcSignP256Sha256 ] = (KeyType.EcdsaP256, HashAlgorithmName.SHA256),
+        [ Algorithm.EcSignP384Sha384 ] = (KeyType.EcdsaP384, HashAlgorithmName.SHA384),
+        [ Algorithm.EcSignSecp256K1Sha256 ] = (KeyType.EcdsaSecp256k1, HashAlgorithmName.SHA256),
+
+        [ Algorithm.RsaSignPkcs12048Sha256 ] = (KeyType.Rsa2048, HashAlgorithmName.SHA256),
+        [ Algorithm.RsaSignPkcs13072Sha256 ] = (KeyType.Rsa3072, HashAlgorithmName.SHA256),
+        [ Algorithm.RsaSignPkcs14096Sha256 ] = (KeyType.Rsa4096, HashAlgorithmName.SHA256),
+        [ Algorithm.RsaSignPkcs14096Sha512 ] = (KeyType.Rsa4096, HashAlgorithmName.SHA512),
+
+        [ Algorithm.RsaSignRawPkcs12048 ] = (KeyType.Rsa2048, null),
+        [ Algorithm.RsaSignRawPkcs13072 ] = (KeyType.Rsa3072, null),
+        [ Algorithm.RsaSignRawPkcs14096 ] = (KeyType.Rsa4096, null),
+    };
+
+
+    /// <summary>
+    /// Key version algorithm to create for a key type and hash.
+    /// </summary>
+    /// <remarks>
+    /// Only hash-bound algorithms are chosen: raw PKCS#1 keys would accept any
+    /// DigestInfo, giving up the service-side guarantee on the hash.
+    /// </remarks>
+    internal static Algorithm MapKeyAlgorithm( KeyType keyType, HashAlgorithmName hashAlgorithm )
+    {
+        foreach ( var (algorithm, d) in _supported )
         {
-            KeyType.EcdsaP256 => CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm.EcSignP256Sha256,
-            KeyType.EcdsaP384 => CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm.EcSignP384Sha384,
-            KeyType.EcdsaSecp256k1 => CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm.EcSignSecp256K1Sha256,
+            if ( d.KeyType == keyType && d.HashAlgorithm == hashAlgorithm )
+                return algorithm;
+        }
 
-            KeyType.Rsa2048 => CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm.RsaSignPkcs12048Sha256,
-            KeyType.Rsa3072 => CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm.RsaSignPkcs13072Sha256,
-            KeyType.Rsa4096 => CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm.RsaSignPkcs14096Sha512,
+        var options = _supported.Values
+            .Where( x => x.KeyType == keyType && x.HashAlgorithm.HasValue == true )
+            .Select( x => x.HashAlgorithm!.Value.Name )
+            .ToList();
 
-            _ => throw new NotSupportedException( $"Key type '{keyType}' is not supported." )
-        };
+        if ( options.Count == 0 )
+            throw new NotSupportedException( $"Key type '{keyType}' is not supported by Google KMS." );
+
+        throw new NotSupportedException( $"Google KMS has no {keyType} algorithm for {hashAlgorithm.Name}: use {string.Join( " or ", options )}." );
+    }
+
+
+    /// <summary>
+    /// Key type and bound hash of a key version algorithm.
+    /// </summary>
+    internal static (KeyType KeyType, HashAlgorithmName? HashAlgorithm) DescribeAlgorithm( Algorithm algorithm )
+    {
+        if ( _supported.TryGetValue( algorithm, out var d ) == true )
+            return d;
+
+        if ( algorithm.ToString().StartsWith( "RsaSignPss", StringComparison.Ordinal ) == true )
+            throw new NotSupportedException( $"Google KMS algorithm '{algorithm}' is RSA-PSS: only PKCS#1 v1.5 RSA signatures are supported." );
+
+        throw new NotSupportedException( $"Google KMS algorithm '{algorithm}' is not a supported signing algorithm." );
     }
 
 

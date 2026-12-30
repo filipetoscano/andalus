@@ -95,7 +95,7 @@ public class X509
         /* 
          * Sign
          */
-        var han = provider.ResolveHashAlgorithm( key, hashAlgorithm );
+        var han = await provider.ResolveHashAlgorithmAsync( key, hashAlgorithm, cancellationToken );
         var signatureFactory = new HsmSignatureFactory( provider, key, han, cancellationToken );
         var cert = certGenerator.Generate( signatureFactory );
 
@@ -197,7 +197,7 @@ public class X509
         /*
          * Sign with the CA's private key
          */
-        var han = provider.ResolveHashAlgorithm( key, hashAlgorithm );
+        var han = await provider.ResolveHashAlgorithmAsync( key, hashAlgorithm, cancellationToken );
         var signatureFactory = new HsmSignatureFactory( provider, key, han, cancellationToken );
         var cert = certGenerator.Generate( signatureFactory );
 
