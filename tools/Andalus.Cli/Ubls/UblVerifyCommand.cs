@@ -65,7 +65,7 @@ public class UblVerifyCommand
             } );
 
             Console.WriteLine( json );
-            return ( result.IsValid == true ) ? 1 : 0;
+            return ( result.IsValid == true ) ? 0 : 1;
         }
 
 
