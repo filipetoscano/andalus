@@ -1,0 +1,8 @@
+# Line endings on checkout, on every OS: blobs are stored with LF
+
+# C#: as .editorconfig asks (end_of_line = crlf), so that dotnet format passes
+# on a Linux CI runner as well as on Windows
+*.cs  text eol=crlf
+
+# Shell scripts: bash fails on CRLF
+*.sh  text eol=lf
