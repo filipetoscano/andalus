@@ -1,39 +1,64 @@
 ﻿using Andalus.Cryptography.Internal;
 using Net.Pkcs11Interop.Common;
 using Net.Pkcs11Interop.HighLevelAPI;
-using System.Collections.Concurrent;
+using System.Formats.Asn1;
 using System.Security.Cryptography;
 
 namespace Andalus.Cryptography.Pkcs11;
 
 /// <summary />
+/// <remarks>
+/// <para>
+/// Each operation runs in its own session, so a provider can be used from several
+/// threads at once. The native library is loaded once per process and shared by
+/// all providers which use it; it is finalized when the last one is disposed.
+/// </para>
+/// <para>
+/// PKCS#11 keeps the login state per application, not per session: while any
+/// session of the process is logged in to the token, every session is. A
+/// provider therefore treats <c>CKR_USER_ALREADY_LOGGED_IN</c> as success, which
+/// also means that a provider configured with a wrong PIN can operate while
+/// another provider in the same process is logged in to the same token.
+/// </para>
+/// </remarks>
 public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 {
     private static readonly Pkcs11InteropFactories _factories = new();
-    private static readonly ConcurrentDictionary<string, SharedPkcs11Library> _libraries = new();
+
+    /// <summary>
+    /// Loaded libraries by full path. Guarded by <see cref="_librariesLock" />, so
+    /// that loading, reference counting and finalizing cannot interleave.
+    /// </summary>
+    private static readonly Dictionary<string, SharedPkcs11Library> _libraries = new();
+    private static readonly object _librariesLock = new();
 
     private readonly Pkcs11CryptoProviderOptions _options;
+    private readonly string _libraryPath;
     private readonly IPkcs11Library _pkcs11;
     private readonly ISlot _slot;
+    private int _disposed;
 
 
     /// <summary />
     public Pkcs11CryptoProvider( Pkcs11CryptoProviderOptions options )
     {
         _options = options;
+        _libraryPath = Path.GetFullPath( options.LibraryPath );
+        _pkcs11 = AcquireLibrary( _libraryPath );
 
-        var fullPath = Path.GetFullPath( options.LibraryPath );
-
-        var shared = _libraries.GetOrAdd( fullPath,
-            path => new SharedPkcs11Library( path, _factories ) );
-
-        shared.AddRef();
-        _pkcs11 = shared.Library;
-
-        _slot = _pkcs11
-            .GetSlotList( SlotsType.WithTokenPresent )
-            .FirstOrDefault( s => s.GetSlotInfo().SlotId == (ulong) options.SlotId )
-            ?? throw new CryptographicException( $"Slot {options.SlotId} not found." );
+        try
+        {
+            _slot = _pkcs11
+                .GetSlotList( SlotsType.WithTokenPresent )
+                .FirstOrDefault( s => s.GetSlotInfo().SlotId == (ulong) options.SlotId )
+                ?? throw new CryptographicException( $"Slot {options.SlotId} not found." );
+        }
+        catch
+        {
+            // Dispose will never run: release the reference taken above
+            ReleaseLibrary( _libraryPath );
+            throw;
+        }
     }
 
 
@@ -42,6 +67,8 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         KeyCreationOptions options,
         CancellationToken cancellationToken = default )
     {
+        Enter( cancellationToken );
+
         // The hash is wrapped in a DigestInfo on each signature: only check that it is supported
         _ = options.ResolveHashAlgorithm();
 
@@ -66,6 +93,8 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         KeyReference key,
         CancellationToken cancellationToken = default )
     {
+        Enter( cancellationToken );
+
         using var session = OpenUserSession( SessionType.ReadOnly );
 
         var handle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
@@ -81,15 +110,24 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             if ( value is { Length: > 0 } )
                 return Task.FromResult( value );
         }
-        catch
+        catch ( Pkcs11Exception )
         {
             // Not supported by this token, fall through
         }
 
         // Reconstruct SubjectPublicKeyInfo from raw attributes
-        var spki = key.KeyType.Family() == KeyFamily.Ecdsa
-            ? BuildEcSubjectPublicKeyInfo( session, handle )
-            : BuildRsaSubjectPublicKeyInfo( session, handle );
+        byte[] spki;
+
+        if ( key.KeyType.Family() == KeyFamily.Ecdsa )
+        {
+            var attrs = session.GetAttributeValue( handle, new List<CKA> { CKA.CKA_EC_PARAMS, CKA.CKA_EC_POINT } );
+            spki = BuildEcSubjectPublicKeyInfo( attrs[ 0 ].GetValueAsByteArray(), attrs[ 1 ].GetValueAsByteArray() );
+        }
+        else
+        {
+            var attrs = session.GetAttributeValue( handle, new List<CKA> { CKA.CKA_MODULUS, CKA.CKA_PUBLIC_EXPONENT } );
+            spki = BuildRsaSubjectPublicKeyInfo( attrs[ 0 ].GetValueAsByteArray(), attrs[ 1 ].GetValueAsByteArray() );
+        }
 
         return Task.FromResult( spki );
     }
@@ -110,13 +148,21 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         KeyReference key,
         CancellationToken cancellationToken = default )
     {
+        Enter( cancellationToken );
+
         using var session = OpenUserSession( SessionType.ReadWrite );
 
-        var privateHandle = FindKey( session, CKO.CKO_PRIVATE_KEY, key.KeyId );
-        session.DestroyObject( privateHandle );
+        // Find both halves before destroying either, and remove whichever exist:
+        // a key whose public half is already gone must still be removable
+        var handles = FindKeys( session, CKO.CKO_PRIVATE_KEY, key.KeyId )
+            .Concat( FindKeys( session, CKO.CKO_PUBLIC_KEY, key.KeyId ) )
+            .ToList();
 
-        var publicHandle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
-        session.DestroyObject( publicHandle );
+        if ( handles.Count == 0 )
+            throw new CryptographicException( $"No key with CKA_ID '{key.KeyId}' found." );
+
+        foreach ( var handle in handles )
+            session.DestroyObject( handle );
 
         return Task.FromResult( new RemoveResult
         {
@@ -132,6 +178,8 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default )
     {
+        Enter( cancellationToken );
+
         using var session = OpenUserSession( SessionType.ReadOnly );
 
         var handle = FindKey( session, CKO.CKO_PRIVATE_KEY, key.KeyId );
@@ -161,20 +209,39 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default )
     {
+        Enter( cancellationToken );
+
+        // CKM_ECDSA expects IEEE P1363; input is DER. A signature which is not
+        // valid DER is simply not a valid signature.
+        byte[] signBytes;
+
+        try
+        {
+            signBytes = key.KeyType.Family() == KeyFamily.Ecdsa
+                ? SignatureFormat.ConvertDerToIeeeP1363( signature.ToArray(), key.KeyType.CurveOrder() )
+                : signature.ToArray();
+        }
+        catch ( ArgumentException )
+        {
+            return Task.FromResult( false );
+        }
+
         using var session = OpenUserSession( SessionType.ReadOnly );
 
         var handle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
         var ckm = MapSignMechanism( key.KeyType );
 
-        // CKM_ECDSA expects IEEE P1363; input is DER
-        byte[] signBytes = key.KeyType.Family() == KeyFamily.Ecdsa
-            ? SignatureFormat.ConvertDerToIeeeP1363( signature.ToArray(), key.KeyType.CurveOrder() )
-            : signature.ToArray();
-
         using var mechanism = _factories.MechanismFactory.Create( ckm );
-        session.Verify( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ), signBytes, out bool isValid );
 
-        return Task.FromResult( isValid );
+        try
+        {
+            session.Verify( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ), signBytes, out bool isValid );
+            return Task.FromResult( isValid );
+        }
+        catch ( Pkcs11Exception ex ) when ( ex.RV == CKR.CKR_SIGNATURE_LEN_RANGE )
+        {
+            return Task.FromResult( false );
+        }
     }
 
 
@@ -187,7 +254,23 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     private ISession OpenUserSession( SessionType type )
     {
         var session = _slot.OpenSession( type );
-        session.Login( CKU.CKU_USER, _options.UserPin );
+
+        try
+        {
+            session.Login( CKU.CKU_USER, _options.UserPin );
+        }
+        catch ( Pkcs11Exception ex ) when ( ex.RV == CKR.CKR_USER_ALREADY_LOGGED_IN )
+        {
+            // Login state is per application: another session is logged in (see remarks)
+        }
+        catch
+        {
+            // A session left open keeps the token's login state alive, and every
+            // later login on the slot then fails with CKR_USER_ALREADY_LOGGED_IN
+            session.Dispose();
+            throw;
+        }
+
         return session;
     }
 
@@ -195,17 +278,66 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     /// <summary />
     public void Dispose()
     {
-        var fullPath = Path.GetFullPath( _options.LibraryPath );
+        // Idempotent: releasing twice would finalize the library under other providers
+        if ( Interlocked.Exchange( ref _disposed, 1 ) == 1 )
+            return;
 
-        if ( _libraries.TryGetValue( fullPath, out var shared ) )
+        ReleaseLibrary( _libraryPath );
+        GC.SuppressFinalize( this );
+    }
+
+
+    /// <summary />
+    private void Enter( CancellationToken cancellationToken )
+    {
+        ObjectDisposedException.ThrowIf( Volatile.Read( ref _disposed ) == 1, this );
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+
+    /// <summary />
+    private static IPkcs11Library AcquireLibrary( string path )
+    {
+        lock ( _librariesLock )
         {
-            if ( shared.Release() == 0 )
+            if ( _libraries.TryGetValue( path, out var shared ) == false )
             {
-                _libraries.TryRemove( fullPath, out _ );
+                shared = new SharedPkcs11Library( path, _factories );
+                _libraries.Add( path, shared );
+            }
+
+            shared.AddRef();
+            return shared.Library;
+        }
+    }
+
+
+    /// <summary />
+    private static void ReleaseLibrary( string path )
+    {
+        lock ( _librariesLock )
+        {
+            if ( _libraries.TryGetValue( path, out var shared ) == true && shared.Release() == 0 )
+            {
+                _libraries.Remove( path );
                 shared.Library.Dispose(); // calls C_Finalize
             }
         }
     }
+
+
+    /// <summary>
+    /// Number of live providers using the library at <paramref name="path" />.
+    /// </summary>
+    internal static int LibraryReferences( string path )
+    {
+        lock ( _librariesLock )
+            return _libraries.TryGetValue( Path.GetFullPath( path ), out var shared ) ? shared.References : 0;
+    }
+
+
+    /// <summary />
+    internal string LibraryPath => _libraryPath;
 
 
     /*
@@ -259,7 +391,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             KeyType.Rsa2048 => 2048,
             KeyType.Rsa3072 => 3072,
             KeyType.Rsa4096 => 4096,
-            _ => 2048,
+            _ => throw new NotSupportedException( $"'{options.KeyType}' is not an RSA key." ),
         };
 
         var ckaId = Guid.NewGuid().ToByteArray();
@@ -299,24 +431,46 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
      */
 
     /// <summary />
-    private IObjectHandle FindKey( ISession session, CKO objectClass, string keyId )
+    private static IObjectHandle FindKey( ISession session, CKO objectClass, string keyId )
     {
-        var ckaId = Convert.FromHexString( keyId );
+        var handles = FindKeys( session, objectClass, keyId );
 
-        var template = new List<IObjectAttribute>
+        return handles.Count switch
         {
-            _factories.ObjectAttributeFactory.Create( CKA.CKA_CLASS, objectClass ),
-            _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ckaId ),
+            1 => handles[ 0 ],
+            0 => throw new CryptographicException( $"{objectClass} with CKA_ID '{keyId}' not found." ),
+            _ => throw new CryptographicException( $"Found more than one {objectClass} with CKA_ID '{keyId}' ({handles.Count}): the key id is ambiguous." ),
         };
-
-        return session.FindAllObjects( template ).SingleOrDefault()
-            ?? throw new CryptographicException(
-                $"{objectClass} with CKA_ID '{keyId}' not found." );
     }
 
 
     /// <summary />
-    private string ReadCkaId( ISession session, IObjectHandle handle )
+    private static List<IObjectHandle> FindKeys( ISession session, CKO objectClass, string keyId )
+    {
+        var template = new List<IObjectAttribute>
+        {
+            _factories.ObjectAttributeFactory.Create( CKA.CKA_CLASS, objectClass ),
+            _factories.ObjectAttributeFactory.Create( CKA.CKA_ID, ParseKeyId( keyId ) ),
+        };
+
+        return session.FindAllObjects( template );
+    }
+
+
+    /// <summary>
+    /// Key ids are the key's CKA_ID, hex-encoded.
+    /// </summary>
+    internal static byte[] ParseKeyId( string keyId )
+    {
+        if ( string.IsNullOrEmpty( keyId ) == true || keyId.Length % 2 != 0 || keyId.All( Uri.IsHexDigit ) == false )
+            throw new ArgumentException( $"Key id '{keyId}' is not a hex-encoded CKA_ID.", nameof( keyId ) );
+
+        return Convert.FromHexString( keyId );
+    }
+
+
+    /// <summary />
+    private static string ReadCkaId( ISession session, IObjectHandle handle )
     {
         var attrs = session.GetAttributeValue( handle, new List<CKA> { CKA.CKA_ID } );
         return Convert.ToHexString( attrs[ 0 ].GetValueAsByteArray() );
@@ -330,7 +484,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     /// <summary>
     /// DER-encoded OID for the EC curve, set as CKA_EC_PARAMS.
     /// </summary>
-    private static byte[] MapEcParams( KeyType keyType ) => keyType switch
+    internal static byte[] MapEcParams( KeyType keyType ) => keyType switch
     {
         KeyType.EcdsaP256 => [ 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 ],
         KeyType.EcdsaP384 => [ 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22 ],
@@ -368,15 +522,11 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     }
 
 
-    /// <summary />
-    private static byte[] BuildRsaSubjectPublicKeyInfo( ISession session, IObjectHandle handle )
+    /// <summary>
+    /// SubjectPublicKeyInfo from CKA_MODULUS and CKA_PUBLIC_EXPONENT.
+    /// </summary>
+    internal static byte[] BuildRsaSubjectPublicKeyInfo( byte[] modulus, byte[] exponent )
     {
-        var attrs = session.GetAttributeValue( handle,
-            new List<CKA> { CKA.CKA_MODULUS, CKA.CKA_PUBLIC_EXPONENT } );
-
-        var modulus = attrs[ 0 ].GetValueAsByteArray();
-        var exponent = attrs[ 1 ].GetValueAsByteArray();
-
         using var rsa = RSA.Create();
 
         rsa.ImportParameters( new RSAParameters
@@ -389,32 +539,22 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     }
 
 
-    /// <summary />
-    private static byte[] BuildEcSubjectPublicKeyInfo( ISession session, IObjectHandle handle )
+    /// <summary>
+    /// SubjectPublicKeyInfo from CKA_EC_PARAMS and CKA_EC_POINT.
+    /// </summary>
+    internal static byte[] BuildEcSubjectPublicKeyInfo( byte[] ecParams, byte[] ecPoint )
     {
-        var attrs = session.GetAttributeValue( handle,
-            new List<CKA> { CKA.CKA_EC_PARAMS, CKA.CKA_EC_POINT } );
-
-        var ecParamsOid = attrs[ 0 ].GetValueAsByteArray();
-        var ecPointRaw = attrs[ 1 ].GetValueAsByteArray();
-
-        // CKA_EC_POINT: DER OCTET STRING wrapping the uncompressed point.
-        // Strip the outer OCTET STRING tag+length to get raw 04||x||y.
-        var ecPoint = UnwrapOctetString( ecPointRaw );
-
         // Determine the curve from the DER-encoded OID
-        var curve = MapOidToCurve( ecParamsOid );
-
-        // Split 04||x||y into coordinates
-        var coordLen = ( ecPoint.Length - 1 ) / 2;
+        var (curve, fieldSize) = MapOidToCurve( ecParams );
+        var point = DecodeEcPoint( ecPoint, fieldSize );
 
         var ecParameters = new ECParameters
         {
             Curve = curve,
             Q = new ECPoint
             {
-                X = ecPoint[ 1..( coordLen + 1 ) ],
-                Y = ecPoint[ ( coordLen + 1 ).. ],
+                X = point[ 1..( fieldSize + 1 ) ],
+                Y = point[ ( fieldSize + 1 ).. ],
             },
         };
 
@@ -423,46 +563,64 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     }
 
 
-    /// <summary />
-    private static byte[] UnwrapOctetString( byte[] data )
+    /// <summary>
+    /// Uncompressed point <c>04 || x || y</c> from CKA_EC_POINT.
+    /// </summary>
+    /// <remarks>
+    /// PKCS#11 specifies a DER OCTET STRING wrapping the point, but some tokens
+    /// return the raw point. The two are told apart by length, which is exact:
+    /// a raw point is <c>1 + 2 * fieldSize</c> bytes, and a wrapped one is longer
+    /// by its DER header. (Looking at the first bytes is not enough: a raw point
+    /// also starts with 0x04, and its next byte can look like a DER length.)
+    /// </remarks>
+    internal static byte[] DecodeEcPoint( byte[] data, int fieldSize )
     {
-        // If it starts with 0x04 (OCTET STRING tag) and the length matches,
-        // it's DER-wrapped. Otherwise it's already the raw point.
-        if ( data.Length > 2 && data[ 0 ] == 0x04 )
+        var pointLength = 1 + 2 * fieldSize;
+        byte[] point;
+
+        if ( data.Length == pointLength )
         {
-            var contentLen = data[ 1 ] switch
+            point = data;
+        }
+        else
+        {
+            try
             {
-                < 0x80 => (int) data[ 1 ],
-                0x81 => data[ 2 ],
-                _ => -1,
-            };
-
-            var headerLen = data[ 1 ] < 0x80 ? 2 : 3;
-
-            if ( contentLen == data.Length - headerLen )
-                return data[ headerLen.. ];
+                var reader = new AsnReader( data, AsnEncodingRules.DER );
+                point = reader.ReadOctetString();
+                reader.ThrowIfNotEmpty();
+            }
+            catch ( AsnContentException ex )
+            {
+                throw new CryptographicException( "CKA_EC_POINT is neither a raw nor a DER-wrapped EC point.", ex );
+            }
         }
 
-        return data;
+        if ( point.Length != pointLength || point[ 0 ] != 0x04 )
+            throw new CryptographicException( "CKA_EC_POINT is not an uncompressed point for the key's curve." );
+
+        return point;
     }
 
 
-    /// <summary />
-    private static ECCurve MapOidToCurve( byte[] derEncodedOid )
+    /// <summary>
+    /// Curve and field size in bytes, from the DER-encoded OID in CKA_EC_PARAMS.
+    /// </summary>
+    internal static (ECCurve Curve, int FieldSize) MapOidToCurve( byte[] derEncodedOid )
     {
         ReadOnlySpan<byte> oid = derEncodedOid;
 
-        if ( oid.SequenceEqual( (ReadOnlySpan<byte>) [ 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07 ] ) )
-            return ECCurve.NamedCurves.nistP256;
+        if ( oid.SequenceEqual( MapEcParams( KeyType.EcdsaP256 ) ) )
+            return (ECCurve.NamedCurves.nistP256, 32);
 
-        if ( oid.SequenceEqual( (ReadOnlySpan<byte>) [ 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22 ] ) )
-            return ECCurve.NamedCurves.nistP384;
+        if ( oid.SequenceEqual( MapEcParams( KeyType.EcdsaP384 ) ) )
+            return (ECCurve.NamedCurves.nistP384, 48);
 
-        if ( oid.SequenceEqual( (ReadOnlySpan<byte>) [ 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x23 ] ) )
-            return ECCurve.NamedCurves.nistP521;
+        if ( oid.SequenceEqual( MapEcParams( KeyType.EcdsaP521 ) ) )
+            return (ECCurve.NamedCurves.nistP521, 66);
 
-        if ( oid.SequenceEqual( (ReadOnlySpan<byte>) [ 0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x0A ] ) )
-            return ECCurve.CreateFromValue( "1.3.132.0.10" );
+        if ( oid.SequenceEqual( MapEcParams( KeyType.EcdsaSecp256k1 ) ) )
+            return (ECCurve.CreateFromValue( "1.3.132.0.10" ), 32);
 
         throw new NotSupportedException(
             $"Unknown EC curve OID: {Convert.ToHexString( derEncodedOid )}" );

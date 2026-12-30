@@ -11,6 +11,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Andalus.Cryptography.BouncyHsm.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Andalus.Cryptography.Pkcs11\Andalus.Cryptography.Pkcs11.csproj" />
   </ItemGroup>
 

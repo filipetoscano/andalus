@@ -10,6 +10,16 @@ namespace Andalus.Cryptography.BouncyHsm;
 /// </summary>
 public class BouncyHsmCryptoProvider : Pkcs11CryptoProvider
 {
+    /// <summary>
+    /// Environment variable which the native library reads its settings from.
+    /// </summary>
+    internal const string ConfigVariable = "BOUNCY_HSM_CFG_STRING";
+
+    /// <summary>
+    /// Default port of the BouncyHsm PKCS#11 TCP server.
+    /// </summary>
+    internal const int DefaultPort = 8765;
+
     /// <summary />
     public BouncyHsmCryptoProvider( BouncyHsmCryptoProviderOptions options )
         : base( CreatePkcs11Options( options ) )
@@ -22,8 +32,8 @@ public class BouncyHsmCryptoProvider : Pkcs11CryptoProvider
     {
         if ( options.Endpoint != null )
         {
-            Environment.SetEnvironmentVariable( "BOUNCY_HSM_CFG_STRING",
-                $"Server={options.Endpoint.Host}; Port={options.Endpoint.Port};" );
+            var existing = Environment.GetEnvironmentVariable( ConfigVariable );
+            Environment.SetEnvironmentVariable( ConfigVariable, BuildConfigString( options.Endpoint, existing ) );
         }
 
         return new Pkcs11CryptoProviderOptions
@@ -32,6 +42,43 @@ public class BouncyHsmCryptoProvider : Pkcs11CryptoProvider
             SlotId = options.SlotId,
             UserPin = options.UserPin,
         };
+    }
+
+
+    /// <summary>
+    /// Builds the native library's configuration string for the endpoint,
+    /// keeping any other settings from <paramref name="existing" />.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The endpoint is not a <c>tcp://</c> URI, such as the REST API URL.
+    /// </exception>
+    internal static string BuildConfigString( Uri endpoint, string? existing )
+    {
+        if ( endpoint.IsAbsoluteUri == false || endpoint.Scheme != "tcp" )
+        {
+            var hint = endpoint.IsAbsoluteUri == true && ( endpoint.Scheme == Uri.UriSchemeHttp || endpoint.Scheme == Uri.UriSchemeHttps )
+                ? " This looks like the REST API / web UI URL: the PKCS#11 library connects to the TCP endpoint instead."
+                : "";
+
+            throw new ArgumentException(
+                $"BouncyHsm endpoint '{endpoint}' must be the PKCS#11 TCP endpoint, as tcp://host:port " +
+                $"(server setting BouncyHsmSetup:TcpEndpoint, default tcp://127.0.0.1:{DefaultPort}).{hint}",
+                nameof( endpoint ) );
+        }
+
+        var port = endpoint.Port > 0 ? endpoint.Port : DefaultPort;
+        var parts = new List<string> { $"Server={endpoint.DnsSafeHost}", $"Port={port}" };
+
+        foreach ( var part in ( existing ?? "" ).Split( ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries ) )
+        {
+            var key = part.Split( '=', 2 )[ 0 ].Trim();
+
+            if ( key.Equals( "Server", StringComparison.OrdinalIgnoreCase ) == false
+                && key.Equals( "Port", StringComparison.OrdinalIgnoreCase ) == false )
+                parts.Add( part );
+        }
+
+        return string.Join( "; ", parts ) + ";";
     }
 
 

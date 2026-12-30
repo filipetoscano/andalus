@@ -29,4 +29,8 @@ internal sealed class SharedPkcs11Library
 
     /// <summary />
     public int Release() => Interlocked.Decrement( ref _refCount );
+
+
+    /// <summary />
+    public int References => Volatile.Read( ref _refCount );
 }

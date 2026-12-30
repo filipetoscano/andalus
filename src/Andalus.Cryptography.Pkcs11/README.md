@@ -11,3 +11,18 @@ Install
 ```bash
 dotnet add package Andalus.Cryptography.Pkcs11
 ```
+
+
+Behaviour
+-------------------------------------------------------------------------------
+
+* **Key ids** are the key's `CKA_ID`, hex-encoded. Keys created outside this
+  library can be used if both halves share a `CKA_ID`; an id that matches more
+  than one key is rejected as ambiguous.
+* **Threads**: each operation opens its own session, so one provider can be used
+  from several threads, and several providers can use the same token.
+* **Login**: PKCS#11 keeps the login state per process, not per session. While
+  any session of the process is logged in to a token, a provider treats
+  `CKR_USER_ALREADY_LOGGED_IN` as success, *even if its own PIN is wrong*.
+* **Lifetime**: the native library is loaded once per process and finalized
+  (`C_Finalize`) when the last provider using it is disposed.

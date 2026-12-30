@@ -14,6 +14,10 @@
 /tools/Andalus.Cli/*.xml
 /tools/Andalus.Cli/keyvault/
 
+# Bouncy HSM
+/bouncy-hsm
+/bouncy-hsm-cli
+
 # Global ignores
 bin/
 obj/
