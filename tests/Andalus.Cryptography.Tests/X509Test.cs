@@ -58,7 +58,7 @@ public class X509Test
 
         // Authority key id points at the CA's subject key id
         var aki = AuthorityKeyIdentifier.GetInstance( X509ExtensionUtilities.FromExtensionValue( cert.GetExtensionValue( X509Extensions.AuthorityKeyIdentifier ) ) );
-        Assert.Equal( SubjectKeyId( ca ), aki.GetKeyIdentifier() );
+        Assert.Equal( SubjectKeyId( ca ), aki.KeyIdentifier.GetOctets() );
         Assert.NotNull( SubjectKeyId( cert ) );
 
         // Signature algorithm follows the CA's key, not the leaf's
