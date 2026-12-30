@@ -107,6 +107,14 @@ public class UblVerifyCommand
         }
 
         AnsiConsole.MarkupLine( "[green]ok[/]: signature is valid" );
+        AnsiConsole.MarkupLine( "[yellow]warn[/]: checked against the certificate in the document, not a trusted one: signed by " + Markup.Escape( Signers( result ) ) );
         return 0;
+    }
+
+
+    /// <summary />
+    private static string Signers( VerifyResult result )
+    {
+        return string.Join( "; ", result.Signatures.Select( x => x.CertificateSubject ?? "(no certificate)" ).Distinct() );
     }
 }

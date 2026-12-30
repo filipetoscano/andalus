@@ -56,9 +56,11 @@ public class EnvelopingTests
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyAll( signed );
+        var result = XmlDigSig.VerifyEnveloping( signed, b.Certificate );
 
-        Assert.True( isValid );
+        Assert.True( result.IsValid );
+        Assert.Equal( "root", Content( result ).LocalName );
+        Assert.Equal( b.Certificate, Assert.Single( result.Signatures ).Certificate );
     }
 
 
@@ -99,8 +101,30 @@ public class EnvelopingTests
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyAll( second );
+        var outer = XmlDigSig.VerifyEnveloping( second, b2.Certificate );
+        Assert.True( outer.IsValid );
 
-        Assert.True( isValid );
+
+        /*
+         * The first signature is the content signed by the second
+         */
+        var inner = new XmlDocument() { PreserveWhitespace = true };
+        inner.AppendChild( inner.ImportNode( Content( outer ), true ) );
+
+        var result = XmlDigSig.VerifyEnveloping( inner, b1.Certificate );
+        Assert.True( result.IsValid );
+        Assert.Equal( "root", Content( result ).LocalName );
+    }
+
+
+    /// <summary>
+    /// First element in the signed ds:Object.
+    /// </summary>
+    private static XmlElement Content( VerifyResult result )
+    {
+        var obj = Assert.Single( result.Signatures ).SignedObject;
+        Assert.NotNull( obj );
+
+        return obj.ChildNodes.OfType<XmlElement>().First();
     }
 }

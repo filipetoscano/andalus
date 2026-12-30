@@ -121,6 +121,13 @@ public class XmlVerifyCommand
         }
 
         AnsiConsole.MarkupLine( "[green]ok[/]: signature is valid" );
+
+        if ( x509 == null )
+        {
+            var signers = string.Join( "; ", result.Signatures.Select( x => x.CertificateSubject ?? "(no certificate)" ).Distinct() );
+            AnsiConsole.MarkupLine( "[yellow]warn[/]: checked against the certificate in the document, not a trusted one (use --certificate): signed by " + Markup.Escape( signers ) );
+        }
+
         return 0;
     }
 }

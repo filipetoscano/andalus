@@ -11,3 +11,23 @@ Install
 ```bash
 dotnet add package Andalus.Cryptography.Xml
 ```
+
+
+Verifying
+-------------------------------------------------------------------------------
+
+| Signature  | Method             | Valid when                                          |
+|------------|--------------------|-----------------------------------------------------|
+| Enveloped  | `Verify`, `VerifyAll` | every `ds:Signature` is valid and signs the whole document (`URI=""`) |
+| Enveloping | `VerifyEnveloping` | the root `ds:Signature` is valid and signs one of its own `ds:Object` elements |
+| Detached   | `VerifyDetached`   | the signature is valid and signs the whole document (`URI=""`) |
+
+* **Pass a trusted certificate.** Without one, each signature is checked
+  against the key or certificate in its own `ds:KeyInfo`, which whoever signed
+  chose: a valid result then proves the document was not changed, not who
+  signed it. `VerifySignatureResult.Certificate` says which certificate verified
+  the signature, to check against a trusted one.
+* **Enveloping content**: read it from `VerifySignatureResult.SignedObject`
+  only. Other elements of the document, including other `ds:Object` elements,
+  are not signed.
+* XAdES properties are not checked: only the XML signature itself.

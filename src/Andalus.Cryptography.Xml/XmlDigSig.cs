@@ -24,7 +24,30 @@ public class XmlDigSig
     }
 
 
-    /// <summary />
+    /// <summary>
+    /// Verifies every <c>ds:Signature</c> in a document signed with enveloped
+    /// signatures: each must be valid, and must sign the whole document
+    /// (a reference with <c>URI=""</c>).
+    /// </summary>
+    /// <param name="document">Signed document.</param>
+    /// <param name="certificate">
+    /// Trusted certificate which must have made every signature. When <c>null</c>,
+    /// each signature is checked against the key in its own <c>ds:KeyInfo</c>.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// Without <paramref name="certificate" />, a valid result proves only that the
+    /// document was not changed since it was signed, not who signed it: anyone
+    /// can sign a document with their own key and embed their own certificate.
+    /// Check <see cref="VerifySignatureResult.Certificate" /> against a trusted
+    /// certificate, or pass one.
+    /// </para>
+    /// <para>
+    /// A signature which signs only some other content, such as an enveloping
+    /// signature copied into the document, is not valid: use
+    /// <see cref="VerifyEnveloping" /> for enveloping signatures.
+    /// </para>
+    /// </remarks>
     public static VerifyResult Verify( XmlDocument document, X509Certificate2? certificate = null )
     {
         Check( nameof( document ), document );
@@ -32,44 +55,11 @@ public class XmlDigSig
         var sigs = new List<VerifySignatureResult>();
 
         foreach ( XmlElement signatureElement in document.SelectNodes( " //ds:Signature ", XmlNs.Manager )! )
-        {
-            var signedXml = new AndalusSignedXml( document );
-            signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-            signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-            signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
-
-            signedXml.LoadXml( signatureElement );
-
-
-            /*
-             * When the caller supplies a trusted certificate, the signature must
-             * verify against it: any certificate embedded in the document is
-             * attacker-controlled and must not be used instead.
-             */
-            bool isValid;
-
-            if ( certificate != null )
-                isValid = signedXml.CheckSignature( certificate, true );
-            else
-                isValid = signedXml.CheckSignature();
-
-            sigs.Add( new VerifySignatureResult()
-            {
-                Id = signatureElement.GetAttribute( "Id" ),
-                IsValid = isValid,
-                SignatureElement = signatureElement,
-            } );
-        }
-
-
-        /*
-         * 
-         */
-        var areValid = sigs.Count > 0 && sigs.All( x => x.IsValid == true );
+            sigs.Add( VerifySignature( document, signatureElement, certificate, enveloping: false ) );
 
         return new VerifyResult()
         {
-            IsValid = areValid,
+            IsValid = sigs.Count > 0 && sigs.All( x => x.IsValid == true ),
             HasSignatures = sigs.Count > 0,
             Signatures = sigs,
         };
@@ -77,116 +67,265 @@ public class XmlDigSig
 
 
     /// <summary>
-    /// Verifies all <c>&lt;Signature&gt;</c> elements in the document.
-    /// Returns <c>true</c> if all signatures are valid.
+    /// Verifies all <c>&lt;Signature&gt;</c> elements in the document, each
+    /// against the key in its own <c>ds:KeyInfo</c>. Returns <c>true</c> if all
+    /// signatures are valid.
     /// </summary>
+    /// <remarks>
+    /// This proves only that the document was not changed since it was signed,
+    /// not who signed it: see <see cref="Verify" />.
+    /// </remarks>
     public static bool VerifyAll( XmlDocument document )
     {
-        Check( nameof( document ), document );
-
-        var signatureNodes = document.SelectNodes( " //ds:Signature ", XmlNs.Manager );
-
-        if ( signatureNodes == null || signatureNodes.Count == 0 )
-            return false;
-
-        foreach ( XmlElement signatureElement in signatureNodes )
-        {
-            var signedXml = new AndalusSignedXml( document );
-            signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-            signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-            signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
-
-            signedXml.LoadXml( signatureElement );
-
-            if ( signedXml.CheckSignature() == false )
-                return false;
-        }
-
-        return true;
+        return Verify( document ).IsValid;
     }
 
 
     /// <summary>
     /// Verifies all signatures against an explicit certificate.
     /// </summary>
+    /// <remarks>
+    /// See <see cref="Verify" />.
+    /// </remarks>
     public static bool VerifyAll( XmlDocument document, X509Certificate2 certificate )
     {
+        return Verify( document, certificate ).IsValid;
+    }
+
+
+    /// <summary>
+    /// Verifies an enveloping signature: the document element is a
+    /// <c>ds:Signature</c> which signs one of its own <c>ds:Object</c> elements.
+    /// </summary>
+    /// <param name="document">Signed document.</param>
+    /// <param name="certificate">
+    /// Trusted certificate which must have made the signature. When <c>null</c>,
+    /// the key in the signature's <c>ds:KeyInfo</c> is used: see <see cref="Verify" />.
+    /// </param>
+    /// <remarks>
+    /// Read the signed content from <see cref="VerifySignatureResult.SignedObject" />
+    /// only: other elements in the document, including other <c>ds:Object</c>
+    /// elements, are not signed.
+    /// </remarks>
+    public static VerifyResult VerifyEnveloping( XmlDocument document, X509Certificate2? certificate = null )
+    {
         Check( nameof( document ), document );
 
-        var signatureNodes = document.SelectNodes( " //ds:Signature ", XmlNs.Manager );
+        var root = document.DocumentElement;
 
-        if ( signatureNodes == null || signatureNodes.Count == 0 )
-            return false;
-
-        foreach ( XmlElement signatureElement in signatureNodes )
+        if ( root == null || root.LocalName != "Signature" || root.NamespaceURI != XmlNs.DigSig )
         {
-            var signedXml = new AndalusSignedXml( document );
-            signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-            signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-            signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
-
-            signedXml.LoadXml( signatureElement );
-
-            if ( signedXml.CheckSignature( certificate, true ) == false )
-                return false;
+            return new VerifyResult()
+            {
+                IsValid = false,
+                HasSignatures = IsSigned( document ),
+                Signatures = [],
+            };
         }
 
-        return true;
+        var sig = VerifySignature( document, root, certificate, enveloping: true );
+
+        return new VerifyResult()
+        {
+            IsValid = sig.IsValid,
+            HasSignatures = true,
+            Signatures = [ sig ],
+        };
     }
 
 
     /// <summary>
-    /// Verifies a detached signature.
+    /// Verifies a detached signature of <paramref name="document" />, against the
+    /// key in the signature's <c>ds:KeyInfo</c>.
     /// </summary>
+    /// <remarks>
+    /// The signature must sign the whole document (a reference with <c>URI=""</c>).
+    /// This proves only that the document was not changed since it was signed,
+    /// not who signed it: see <see cref="Verify" />.
+    /// </remarks>
     public static bool VerifyDetached( XmlDocument document, XmlDocument detached )
     {
-        Check( nameof( document ), document );
-        Check( nameof( detached ), detached );
-
-
-        /*
-         * 
-         */
-        var signatureElement = detached.DocumentElement;
-
-        if ( signatureElement == null )
-            return false;
-
-        var signedXml = new AndalusSignedXml( document );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
-
-        signedXml.LoadXml( signatureElement );
-
-        return signedXml.CheckSignature();
+        return VerifyDetachedCore( document, detached, null );
     }
 
 
     /// <summary>
-    /// Verifies a detached signature against an explicit certificate.
+    /// Verifies a detached signature of <paramref name="document" /> against an
+    /// explicit certificate.
     /// </summary>
+    /// <remarks>
+    /// The signature must sign the whole document (a reference with <c>URI=""</c>).
+    /// </remarks>
     public static bool VerifyDetached( XmlDocument document, XmlDocument detached, X509Certificate2 certificate )
+    {
+        return VerifyDetachedCore( document, detached, certificate );
+    }
+
+
+    /// <summary />
+    private static bool VerifyDetachedCore( XmlDocument document, XmlDocument detached, X509Certificate2? certificate )
     {
         Check( nameof( document ), document );
         Check( nameof( detached ), detached );
 
-
-        /*
-         * 
-         */
         var signatureElement = detached.DocumentElement;
 
         if ( signatureElement == null )
             return false;
 
-        var signedXml = new AndalusSignedXml( document );
+        return VerifySignature( document, signatureElement, certificate, enveloping: false ).IsValid;
+    }
+
+
+    /// <summary>
+    /// Checks one signature: its value, its references' digests, and that it
+    /// signs what the caller will read.
+    /// </summary>
+    /// <param name="document">Document which references without a fragment resolve to.</param>
+    /// <param name="signatureElement">Signature.</param>
+    /// <param name="certificate">Trusted certificate, or <c>null</c> to use the signature's key info.</param>
+    /// <param name="enveloping">
+    /// Whether the signature must sign one of its own <c>ds:Object</c> elements;
+    /// otherwise, it must sign the whole document.
+    /// </param>
+    private static VerifySignatureResult VerifySignature(
+        XmlDocument document,
+        XmlElement signatureElement,
+        X509Certificate2? certificate,
+        bool enveloping )
+    {
+        var signedXml = CreateSignedXml( document );
+        signedXml.LoadXml( signatureElement );
+
+
+        /*
+         * When the caller supplies a trusted certificate, the signature must
+         * verify against it: any certificate embedded in the document is
+         * attacker-controlled and must not be used instead.
+         */
+        bool isValid;
+        X509Certificate2? signer;
+
+        if ( certificate != null )
+        {
+            isValid = signedXml.CheckSignature( certificate, true );
+            signer = certificate;
+        }
+        else
+        {
+            isValid = signedXml.CheckSignatureReturningKey( out var signingKey );
+            signer = signingKey != null ? FindCertificate( signedXml, signingKey ) : null;
+        }
+
+
+        /*
+         * A valid signature proves that what it references was not changed: it
+         * says nothing of the rest of the document. Without this check, a valid
+         * signature of other content (such as an enveloping signature copied into
+         * the document) would vouch for a document it never signed.
+         */
+        XmlElement? signedObject = null;
+
+        if ( isValid == true )
+        {
+            if ( enveloping == true )
+            {
+                signedObject = FindSignedObject( signedXml, signatureElement );
+                isValid = signedObject != null;
+            }
+            else
+            {
+                isValid = SignsWholeDocument( signedXml );
+            }
+        }
+
+        return new VerifySignatureResult()
+        {
+            Id = signatureElement.GetAttribute( "Id" ),
+            IsValid = isValid,
+            SignatureElement = signatureElement,
+            Certificate = isValid == true ? signer : null,
+            SignedObject = signedObject,
+        };
+    }
+
+
+    /// <summary>
+    /// Whether a reference signs the whole document: <c>URI=""</c>, or its
+    /// equivalent <c>URI="#xpointer(/)"</c>.
+    /// </summary>
+    private static bool SignsWholeDocument( SignedXml signedXml )
+    {
+        foreach ( Reference reference in signedXml.SignedInfo!.References )
+        {
+            if ( reference.Uri == "" || reference.Uri == "#xpointer(/)" )
+                return true;
+        }
+
+        return false;
+    }
+
+
+    /// <summary>
+    /// The <c>ds:Object</c> child of the signature which a reference signs, if any.
+    /// </summary>
+    /// <remarks>
+    /// Reference ids resolve to a single element in the document: an id used by
+    /// more than one element fails verification. So the object found here is the
+    /// one whose digest was checked.
+    /// </remarks>
+    private static XmlElement? FindSignedObject( SignedXml signedXml, XmlElement signatureElement )
+    {
+        foreach ( Reference reference in signedXml.SignedInfo!.References )
+        {
+            if ( reference.Uri is not { Length: > 1 } uri || uri[ 0 ] != '#' || uri.StartsWith( "#xpointer(", StringComparison.Ordinal ) == true )
+                continue;
+
+            var id = uri[ 1.. ];
+
+            foreach ( XmlNode child in signatureElement.ChildNodes )
+            {
+                if ( child is XmlElement obj && obj.LocalName == "Object" && obj.NamespaceURI == XmlNs.DigSig && obj.GetAttribute( "Id" ) == id )
+                    return obj;
+            }
+        }
+
+        return null;
+    }
+
+
+    /// <summary>
+    /// The certificate in the signature's key info which holds <paramref name="signingKey" />.
+    /// </summary>
+    private static X509Certificate2? FindCertificate( SignedXml signedXml, AsymmetricAlgorithm signingKey )
+    {
+        var spki = signingKey.ExportSubjectPublicKeyInfo();
+
+        foreach ( var clause in signedXml.KeyInfo )
+        {
+            if ( clause is not KeyInfoX509Data x509Data || x509Data.Certificates == null )
+                continue;
+
+            foreach ( var cert in x509Data.Certificates )
+            {
+                if ( cert is X509Certificate2 cert2 && cert2.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual( spki ) == true )
+                    return cert2;
+            }
+        }
+
+        return null;
+    }
+
+
+    /// <summary />
+    private static AndalusSignedXml CreateSignedXml( XmlDocument? document )
+    {
+        var signedXml = document != null ? new AndalusSignedXml( document ) : new AndalusSignedXml();
         signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
         signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
         signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
-        signedXml.LoadXml( signatureElement );
 
-        return signedXml.CheckSignature( certificate, true );
+        return signedXml;
     }
 
 
@@ -222,22 +361,20 @@ public class XmlDigSig
         XmlDigSigOptions? options = null )
     {
         Check( nameof( document ), document );
+        options ??= new XmlDigSigOptions();
 
 
         /*
          * 
          */
-        var enveloped = options?.EnvelopedSignaturePlacement ?? new Placements.FirstChildPlacement();
+        var enveloped = options.EnvelopedSignaturePlacement ?? new Placements.FirstChildPlacement();
         enveloped.PreSignature( document );
 
 
         /*
          * 
          */
-        var signedXml = new AndalusSignedXml( document );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
+        var signedXml = CreateSignedXml( document );
 
 
         /*
@@ -246,9 +383,9 @@ public class XmlDigSig
         var docRef = CreateReference( "", options, enveloped: true );
         signedXml.AddReference( docRef );
 
-        if ( options?.Profile == SignatureProfile.Xades132 )
+        if ( options.Profile == SignatureProfile.Xades132 )
             AddXades132Reference( signedXml, hashAlgorithm, options );
-        else if ( options?.Profile == SignatureProfile.Xades141 )
+        else if ( options.Profile == SignatureProfile.Xades141 )
             AddXades141Reference( signedXml, hashAlgorithm, options );
 
 
@@ -273,6 +410,7 @@ public class XmlDigSig
         XmlDigSigOptions? options = null )
     {
         Check( nameof( document ), document );
+        options ??= new XmlDigSigOptions();
 
 
         /*
@@ -280,10 +418,7 @@ public class XmlDigSig
          */
         var doc = new XmlDocument { PreserveWhitespace = true };
 
-        var signedXml = new AndalusSignedXml();
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
+        var signedXml = CreateSignedXml( null );
 
         string objectId = "signed-" + Guid.NewGuid().ToString();
         var dataObject = new DataObject( objectId, "", "", (XmlElement) doc.ImportNode( document.DocumentElement!, true ) );
@@ -296,9 +431,9 @@ public class XmlDigSig
         var objRef = CreateReference( $"#{objectId}", options );
         signedXml.AddReference( objRef );
 
-        if ( options?.Profile == SignatureProfile.Xades132 )
+        if ( options.Profile == SignatureProfile.Xades132 )
             AddXades132Reference( signedXml, hashAlgorithm, options );
-        else if ( options?.Profile == SignatureProfile.Xades141 )
+        else if ( options.Profile == SignatureProfile.Xades141 )
             AddXades141Reference( signedXml, hashAlgorithm, options );
 
 
@@ -321,15 +456,13 @@ public class XmlDigSig
         XmlDigSigOptions? options = null )
     {
         Check( nameof( document ), document );
+        options ??= new XmlDigSigOptions();
 
 
         /*
          * 
          */
-        var signedXml = new AndalusSignedXml( document );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
+        var signedXml = CreateSignedXml( document );
 
 
         /*
@@ -338,9 +471,9 @@ public class XmlDigSig
         var extRef = CreateReference( "", options );
         signedXml.AddReference( extRef );
 
-        if ( options?.Profile == SignatureProfile.Xades132 )
+        if ( options.Profile == SignatureProfile.Xades132 )
             AddXades132Reference( signedXml, hashAlgorithm, options );
-        else if ( options?.Profile == SignatureProfile.Xades141 )
+        else if ( options.Profile == SignatureProfile.Xades141 )
             AddXades141Reference( signedXml, hashAlgorithm, options );
 
 
@@ -358,7 +491,7 @@ public class XmlDigSig
 
 
     /// <summary />
-    private static Reference CreateReference( string uri, XmlDigSigOptions? options, bool enveloped = false )
+    private static Reference CreateReference( string uri, XmlDigSigOptions options, bool enveloped = false )
     {
         var reference = new Reference( uri );
 
@@ -370,7 +503,7 @@ public class XmlDigSig
         {
             reference.AddTransform( new XmlDsigEnvelopedSignatureTransform() );
 
-            var extra = options?.EnvelopedSignaturePlacement?.GetTransforms();
+            var extra = options.EnvelopedSignaturePlacement?.GetTransforms();
 
             if ( extra != null )
             {
@@ -383,7 +516,7 @@ public class XmlDigSig
         /*
          *
          */
-        if ( options?.ReferenceTransforms != null )
+        if ( options.ReferenceTransforms != null )
         {
             foreach ( var transform in options.ReferenceTransforms )
                 reference.AddTransform( transform );
@@ -393,17 +526,16 @@ public class XmlDigSig
         /*
          *
          */
-        var canon = options?.Canonicalization ?? XmlCanonicalization.XmlDsigC14NTransform;
-        reference.AddTransform( CreateCanonicalizationTransform( canon ) );
+        reference.AddTransform( CreateCanonicalizationTransform( options.Canonicalization ) );
 
         return reference;
     }
 
 
     /// <summary />
-    private static void AddXades132Reference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions? options )
+    private static void AddXades132Reference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
     {
-        if ( options?.Certificate is null )
+        if ( options.Certificate is null )
             throw new InvalidOperationException( "Certificate is required for XAdES 1.3.2 profile." );
 
         var sigId = "sig-" + Guid.NewGuid().ToString();
@@ -428,15 +560,15 @@ public class XmlDigSig
         // XAdES spec (ETSI EN 319 132) recommends exclusive C14N for xades:SignedProperties
         // to avoid inheriting ancestor namespace declarations that differ between signing
         // and verification contexts.
-        xadesRef.AddTransform( CreateCanonicalizationTransform( options?.XadesCanonicalization ?? XmlCanonicalization.XmlDsigExcC14NTransform ) );
+        xadesRef.AddTransform( CreateCanonicalizationTransform( options.XadesCanonicalization ?? XmlCanonicalization.XmlDsigExcC14NTransform ) );
         signedXml.AddReference( xadesRef );
     }
 
 
     /// <summary />
-    private static void AddXades141Reference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions? options )
+    private static void AddXades141Reference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
     {
-        if ( options?.Certificate is null )
+        if ( options.Certificate is null )
             throw new InvalidOperationException( "Certificate is required for XAdES 1.4.1 profile." );
 
         var sigId = "sig-" + Guid.NewGuid().ToString();
@@ -458,7 +590,7 @@ public class XmlDigSig
             DigestMethod = ToDigestMethod( hashAlgorithm ),
         };
 
-        xadesRef.AddTransform( CreateCanonicalizationTransform( options?.XadesCanonicalization ?? XmlCanonicalization.XmlDsigExcC14NTransform ) );
+        xadesRef.AddTransform( CreateCanonicalizationTransform( options.XadesCanonicalization ?? XmlCanonicalization.XmlDsigExcC14NTransform ) );
         signedXml.AddReference( xadesRef );
     }
 
@@ -469,14 +601,12 @@ public class XmlDigSig
         ICryptoProvider provider,
         KeyReference key,
         HashAlgorithmName hashAlgorithm,
-        XmlDigSigOptions? options )
+        XmlDigSigOptions options )
     {
-        var canon = options?.Canonicalization ?? XmlCanonicalization.XmlDsigC14NTransform;
-
         using var proxy = CreateSigningProxy( provider, key, hashAlgorithm );
 
         signedXml.SigningKey = proxy;
-        signedXml.SignedInfo!.CanonicalizationMethod = canon.ToAlgorithmUrl();
+        signedXml.SignedInfo!.CanonicalizationMethod = options.Canonicalization.ToAlgorithmUrl();
         signedXml.SignedInfo.SignatureMethod = ToSignatureMethod( key.KeyType.Family(), hashAlgorithm );
 
         // Set digest method on all references
@@ -537,9 +667,9 @@ public class XmlDigSig
 
 
     /// <summary />
-    private static void AddKeyInfo( SignedXml signedXml, XmlDigSigOptions? options )
+    private static void AddKeyInfo( SignedXml signedXml, XmlDigSigOptions options )
     {
-        if ( options == null || options.AddKeyInfo == KeyInfoPart.None )
+        if ( options.AddKeyInfo == KeyInfoPart.None )
             return;
 
         if ( options.Certificate is null )

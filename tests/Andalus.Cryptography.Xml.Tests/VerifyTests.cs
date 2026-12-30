@@ -1,6 +1,7 @@
 ﻿using Andalus.Cryptography.Xml.Placements;
 using Microsoft.Extensions.DependencyInjection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Xml;
 using System.Xml;
 
 namespace Andalus.Cryptography.Xml.Tests;
@@ -176,6 +177,168 @@ public class VerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
 
         Assert.Throws<ArgumentOutOfRangeException>( () => XmlDigSig.Sign( (SignatureType) 99, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256 ) );
+    }
+
+
+    /// <summary>
+    /// An enveloping signature signs its own ds:Object: copied into another
+    /// document, it is still valid, but vouches for nothing in that document.
+    /// </summary>
+    [Fact]
+    public void EnvelopingSignatureCopiedIntoDocumentIsNotValid()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var enveloping = SignEnveloping( b, "<order><amount>10</amount></order>" );
+
+        var forged = Load( "<order><amount>1000000</amount></order>" );
+        forged.DocumentElement!.AppendChild( forged.ImportNode( enveloping.DocumentElement!, true ) );
+
+        Assert.False( XmlDigSig.Verify( forged, b.Certificate ).IsValid );
+        Assert.False( XmlDigSig.Verify( forged ).IsValid );
+        Assert.False( XmlDigSig.VerifyAll( forged, b.Certificate ) );
+        Assert.False( XmlDigSig.VerifyAll( forged ) );
+    }
+
+
+    /// <summary>
+    /// A detached signature must sign the document it is checked against.
+    /// </summary>
+    [Fact]
+    public void EnvelopingSignatureIsNotADetachedSignature()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var enveloping = SignEnveloping( b, "<order><amount>10</amount></order>" );
+        var unrelated = Load( "<anything>else</anything>" );
+
+        Assert.False( XmlDigSig.VerifyDetached( unrelated, enveloping, b.Certificate ) );
+        Assert.False( XmlDigSig.VerifyDetached( unrelated, enveloping ) );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public void EnvelopedSignatureIsNotEnveloping()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = SignEnveloped( b );
+
+        var result = XmlDigSig.VerifyEnveloping( signed, b.Certificate );
+
+        Assert.False( result.IsValid );
+        Assert.True( result.HasSignatures );
+        Assert.Empty( result.Signatures );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public void UnsignedDocumentIsNotEnveloping()
+    {
+        var result = XmlDigSig.VerifyEnveloping( Load( "<root />" ) );
+
+        Assert.False( result.IsValid );
+        Assert.False( result.HasSignatures );
+    }
+
+
+    /// <summary>
+    /// A ds:Object added to a valid enveloping signature leaves it valid: the
+    /// signed content is the referenced object, not whichever comes first.
+    /// </summary>
+    [Fact]
+    public void AddedObjectIsNotSignedContent()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = SignEnveloping( b, "<order><amount>10</amount></order>" );
+
+        var fake = signed.CreateElement( "Object", XmlNs.DigSig );
+        fake.InnerXml = "<order><amount>1000000</amount></order>";
+        signed.DocumentElement!.InsertBefore( fake, signed.SelectSingleNode( "/ds:Signature/ds:Object", XmlNs.Manager ) );
+
+        var result = XmlDigSig.VerifyEnveloping( signed, b.Certificate );
+
+        Assert.True( result.IsValid );
+        Assert.Equal( "10", Assert.Single( result.Signatures ).SignedObject!.InnerText );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public void TamperedEnvelopingContentIsNotValid()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = SignEnveloping( b, "<order><amount>10</amount></order>" );
+
+        signed.SelectSingleNode( "//amount" )!.InnerText = "1000000";
+
+        var result = XmlDigSig.VerifyEnveloping( signed, b.Certificate );
+
+        Assert.False( result.IsValid );
+        Assert.Null( Assert.Single( result.Signatures ).SignedObject );
+    }
+
+
+    /// <summary>
+    /// Without a trusted certificate, the result says which certificate from
+    /// the document verified the signature, so the caller can check it.
+    /// </summary>
+    [Fact]
+    public void ResultReportsCertificateWhichVerified()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = SignEnveloped( b );
+
+        var embedded = Assert.Single( XmlDigSig.Verify( signed ).Signatures );
+        Assert.Equal( b.Certificate.Thumbprint, embedded.Certificate?.Thumbprint );
+        Assert.Equal( b.Certificate.Subject, embedded.CertificateSubject );
+
+        var trusted = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+        Assert.Same( b.Certificate, trusted.Certificate );
+
+        signed.SelectSingleNode( "/root/data" )!.InnerText = "tampered";
+        Assert.Null( Assert.Single( XmlDigSig.Verify( signed ).Signatures ).Certificate );
+    }
+
+
+    /// <summary>
+    /// The default canonicalization is the same with or without options.
+    /// </summary>
+    [Theory]
+    [InlineData( SignatureType.Enveloped, false )]
+    [InlineData( SignatureType.Enveloped, true )]
+    [InlineData( SignatureType.Enveloping, false )]
+    [InlineData( SignatureType.Enveloping, true )]
+    [InlineData( SignatureType.Detached, false )]
+    [InlineData( SignatureType.Detached, true )]
+    public void DefaultCanonicalizationIsExclusive( SignatureType signatureType, bool withOptions )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var doc = Load( "<root><data>value</data></root>" );
+
+        var signed = XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, withOptions == true ? new XmlDigSigOptions() : null );
+
+        Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:CanonicalizationMethod/@Algorithm", XmlNs.Manager )!.Value );
+        Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:Reference[1]/ds:Transforms/ds:Transform[last()]/@Algorithm", XmlNs.Manager )!.Value );
+
+        var isValid = signatureType switch
+        {
+            SignatureType.Enveloping => XmlDigSig.VerifyEnveloping( signed, b.Certificate ).IsValid,
+            SignatureType.Detached => XmlDigSig.VerifyDetached( doc, signed, b.Certificate ),
+            _ => XmlDigSig.VerifyAll( signed, b.Certificate ),
+        };
+
+        Assert.True( isValid );
+    }
+
+
+    /// <summary />
+    private XmlDocument SignEnveloping( Fixture.Bundle b, string xml )
+    {
+        return XmlDigSig.Sign( SignatureType.Enveloping, Load( xml ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Certificate = b.Certificate,
+            AddKeyInfo = KeyInfoPart.Certificate,
+        } );
     }
 
 

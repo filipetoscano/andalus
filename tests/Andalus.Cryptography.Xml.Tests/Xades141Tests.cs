@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using System.Security.Cryptography;
 using System.Xml;
 
@@ -100,7 +100,7 @@ public class Xades141Tests
         /*
          *
          */
-        Assert.True( XmlDigSig.VerifyAll( signed ) );
+        Assert.True( XmlDigSig.VerifyEnveloping( signed ).IsValid );
         AssertXadesStructure( signed );
     }
 
