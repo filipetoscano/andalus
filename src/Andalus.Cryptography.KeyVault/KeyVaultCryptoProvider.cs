@@ -1,7 +1,12 @@
-﻿using Azure.Identity;
+﻿using Andalus.Cryptography.Internal;
+using Azure;
+using Azure.Identity;
 using Azure.Security.KeyVault.Keys;
 using Azure.Security.KeyVault.Keys.Cryptography;
+using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text.Json;
+using KvKeyType = Azure.Security.KeyVault.Keys.KeyType;
 
 namespace Andalus.Cryptography.KeyVault;
 
@@ -9,21 +14,24 @@ namespace Andalus.Cryptography.KeyVault;
 public class KeyVaultCryptoProvider : ICryptoProvider
 {
     private readonly KeyClient _kc;
+    private readonly string? _keyExchangeKeyName;
 
 
     /// <summary />
     public KeyVaultCryptoProvider( KeyVaultCryptoProviderOptions options )
     {
         _kc = new KeyClient( options.VaultId, options.TokenCredential ?? new DefaultAzureCredential() );
+        _keyExchangeKeyName = options.KeyExchangeKeyName;
     }
 
 
     /// <summary>
     /// Provider over the given client: lets tests run against a fake Key Vault.
     /// </summary>
-    internal KeyVaultCryptoProvider( KeyClient client )
+    internal KeyVaultCryptoProvider( KeyClient client, string? keyExchangeKeyName = null )
     {
         _kc = client;
+        _keyExchangeKeyName = keyExchangeKeyName;
     }
 
 
@@ -66,44 +74,34 @@ public class KeyVaultCryptoProvider : ICryptoProvider
 
 
     /// <inheritdoc />
+    /// <remarks>
+    /// When <see cref="KeyVaultCryptoProviderOptions.KeyExchangeKeyName" /> is
+    /// set, the private key is wrapped for the vault's HSM ("Bring Your Own
+    /// Key"), and the key is imported as HSM-protected whatever
+    /// <see cref="KeyCreationOptions.HardwareProtected" /> says. Otherwise the
+    /// private key is sent as a JSON Web Key, protected only by TLS.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The Key Exchange Key does not exist, or cannot be used for import.
+    /// </exception>
     public async Task<KeyReference> ImportKeyPairAsync( KeyCreationOptions options, KeyPair keyPair, CancellationToken cancellationToken = default )
     {
         CheckHashAlgorithm( options.KeyType, options.ResolveHashAlgorithm() );
 
-        var family = options.KeyType.Family();
-        JsonWebKey jwk;
+        // Checks the key pair's curve or size, however it is sent
+        var jwk = ToJsonWebKey( options.KeyType, keyPair );
+        byte[]? spki = null;
 
-        // From the PEM, so that any private key format is accepted: SEC1 and
-        // PKCS#1 (as created by KeyPair.CreateKey) as well as PKCS#8
-        if ( family == KeyFamily.Ecdsa )
+        if ( _keyExchangeKeyName != null )
         {
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportFromPem( keyPair.PrivatePem );
-
-            jwk = new JsonWebKey( ecdsa, includePrivateParameters: true );
-
-            // Key Vault would import a key on another curve: every signature would then fail
-            if ( jwk.CurveName != MapCurve( options.KeyType ) )
-                throw new ArgumentException( $"Key pair is on curve {jwk.CurveName}, not that of {options.KeyType}.", nameof( keyPair ) );
-        }
-        else
-        {
-            using var rsa = RSA.Create();
-            rsa.ImportFromPem( keyPair.PrivatePem );
-
-            if ( rsa.KeySize != MapKeySize( options.KeyType ) )
-                throw new ArgumentException( $"Key pair is a {rsa.KeySize}-bit RSA key, not {options.KeyType}.", nameof( keyPair ) );
-
-            jwk = new JsonWebKey( rsa, includePrivateParameters: true );
+            spki = KeyWrapping.GetMatchingPublicKey( keyPair );
+            jwk = await WrapForHsmAsync( options.KeyType, keyPair, _keyExchangeKeyName, cancellationToken ).ConfigureAwait( false );
         }
 
-
-        /*
-         * 
-         */
         var importOptions = new ImportKeyOptions( options.KeyName, jwk )
         {
-            HardwareProtected = options.HardwareProtected,
+            // A wrapped key can only be imported into an HSM
+            HardwareProtected = spki != null || options.HardwareProtected,
         };
 
         importOptions.Properties.Enabled = true;
@@ -112,6 +110,9 @@ public class KeyVaultCryptoProvider : ICryptoProvider
         ApplyMetadata( importOptions.Properties.Tags, options.Tags );
 
         var key = await _kc.ImportKeyAsync( importOptions, cancellationToken ).ConfigureAwait( false );
+
+        if ( spki != null && PublicKeyOf( options.KeyType, key.Value.Key ).AsSpan().SequenceEqual( spki ) == false )
+            throw new CryptographicException( $"The public key of imported key '{key.Value.Id}' does not match the key pair." );
 
         return new KeyReference()
         {
@@ -241,6 +242,139 @@ public class KeyVaultCryptoProvider : ICryptoProvider
             KeyType.EcdsaP521 => HashAlgorithmName.SHA512,
             _ => null,
         };
+    }
+
+
+    /// <summary>
+    /// Converts the key pair to a JSON Web Key with its private parameters,
+    /// after checking its curve or size against <paramref name="keyType" />.
+    /// </summary>
+    /// <remarks>
+    /// From the PEM, so that any private key format is accepted: SEC1 and
+    /// PKCS#1 (as created by KeyPair.CreateKey) as well as PKCS#8.
+    /// </remarks>
+    private static JsonWebKey ToJsonWebKey( KeyType keyType, KeyPair keyPair )
+    {
+        if ( keyType.Family() == KeyFamily.Ecdsa )
+        {
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportFromPem( keyPair.PrivatePem );
+
+            var jwk = new JsonWebKey( ecdsa, includePrivateParameters: true );
+
+            // Key Vault would import a key on another curve: every signature would then fail
+            if ( jwk.CurveName != MapCurve( keyType ) )
+                throw new ArgumentException( $"Key pair is on curve {jwk.CurveName}, not that of {keyType}.", nameof( keyPair ) );
+
+            return jwk;
+        }
+        else
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem( keyPair.PrivatePem );
+
+            if ( rsa.KeySize != MapKeySize( keyType ) )
+                throw new ArgumentException( $"Key pair is a {rsa.KeySize}-bit RSA key, not {keyType}.", nameof( keyPair ) );
+
+            return new JsonWebKey( rsa, includePrivateParameters: true );
+        }
+    }
+
+
+    /// <summary>
+    /// Wraps the private key with the Key Exchange Key, as the BYOK
+    /// specification describes: <c>CKM_RSA_AES_KEY_WRAP</c> with RSA-OAEP-SHA1,
+    /// over the PKCS#8 DER private key, in a JSON transfer blob.
+    /// </summary>
+    private async Task<JsonWebKey> WrapForHsmAsync( KeyType keyType, KeyPair keyPair, string keyExchangeKeyName, CancellationToken cancellationToken )
+    {
+        var kek = await GetKeyExchangeKeyAsync( keyExchangeKeyName, cancellationToken ).ConfigureAwait( false );
+        var pkcs8 = KeyWrapping.ToPkcs8Der( keyPair );
+        byte[] ciphertext;
+
+        try
+        {
+            using var wrappingKey = kek.Key.ToRSA( includePrivateParameters: false );
+            ciphertext = KeyWrapping.RsaAesKeyWrap( pkcs8, wrappingKey, RSAEncryptionPadding.OaepSHA1 );
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory( pkcs8 );
+        }
+
+        using var blob = new MemoryStream();
+
+        using ( var writer = new Utf8JsonWriter( blob ) )
+        {
+            writer.WriteStartObject();
+            writer.WriteString( "schema_version", "1.0.0" );
+            writer.WriteStartObject( "header" );
+            writer.WriteString( "kid", kek.Id.ToString() );
+            writer.WriteString( "alg", "dir" );
+            writer.WriteString( "enc", "CKM_RSA_AES_KEY_WRAP" );
+            writer.WriteEndObject();
+            writer.WriteString( "ciphertext", Base64Url.EncodeToString( ciphertext ) );
+            writer.WriteString( "generator", "Andalus.Cryptography.KeyVault" );
+            writer.WriteEndObject();
+        }
+
+        var family = keyType.Family();
+
+        var jwk = new JsonWebKey( [ KeyOperation.Sign, KeyOperation.Verify ] )
+        {
+            KeyType = family == KeyFamily.Ecdsa ? KvKeyType.EcHsm : KvKeyType.RsaHsm,
+            T = blob.ToArray(),
+        };
+
+        if ( family == KeyFamily.Ecdsa )
+            jwk.CurveName = MapCurve( keyType );
+
+        return jwk;
+    }
+
+
+    /// <summary>
+    /// Fetches the latest version of the Key Exchange Key, and checks that it
+    /// can be used for import. It is never created.
+    /// </summary>
+    private async Task<KeyVaultKey> GetKeyExchangeKeyAsync( string name, CancellationToken cancellationToken )
+    {
+        KeyVaultKey kek;
+
+        try
+        {
+            kek = ( await _kc.GetKeyAsync( name, cancellationToken: cancellationToken ).ConfigureAwait( false ) ).Value;
+        }
+        catch ( RequestFailedException ex ) when ( ex.Status == 404 )
+        {
+            throw new InvalidOperationException( $"Key exchange key '{name}' does not exist in the vault: create an RSA-HSM key with 'import' as its only operation.", ex );
+        }
+
+        var now = DateTimeOffset.UtcNow;
+
+        var problem =
+            kek.KeyType != KvKeyType.RsaHsm ? "is not an RSA-HSM key"
+            : kek.KeyOperations.SequenceEqual( [ KeyOperation.Import ] ) == false ? "does not have 'import' as its only operation"
+            : kek.Properties.Enabled == false ? "is disabled"
+            : kek.Properties.ExpiresOn <= now ? "has expired"
+            : kek.Properties.NotBefore > now ? "is not valid yet"
+            : null;
+
+        if ( problem != null )
+            throw new InvalidOperationException( $"Key exchange key '{kek.Id}' {problem}." );
+
+        return kek;
+    }
+
+
+    /// <summary />
+    private static byte[] PublicKeyOf( KeyType keyType, JsonWebKey jwk )
+    {
+        using AsymmetricAlgorithm key = keyType.Family() == KeyFamily.Ecdsa
+            ? jwk.ToECDsa( includePrivateParameters: false )
+            : jwk.ToRSA( includePrivateParameters: false );
+
+        return key.ExportSubjectPublicKeyInfo();
     }
 
 

@@ -63,6 +63,7 @@ public class Program
                 return new KeyVaultCryptoProvider( new KeyVaultCryptoProviderOptions()
                 {
                     VaultId = new Uri( kvid ),
+                    KeyExchangeKeyName = Environment.GetEnvironmentVariable( "ANDALUS_KEYVAULT_KEK" ),
                 } );
             }
             else if ( prov == "awskms" )

@@ -1,7 +1,13 @@
 ﻿using Azure;
 using Azure.Security.KeyVault.Keys;
 using Azure.Security.KeyVault.Keys.Cryptography;
+using Org.BouncyCastle.Crypto;
+using Org.BouncyCastle.Crypto.Engines;
+using Org.BouncyCastle.Crypto.Parameters;
+using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text.Json;
+using KvKeyType = Azure.Security.KeyVault.Keys.KeyType;
 using KvSignResult = Azure.Security.KeyVault.Keys.Cryptography.SignResult;
 
 namespace Andalus.Cryptography.KeyVault.Tests;
@@ -64,6 +70,27 @@ internal sealed class FakeKeyClient : KeyClient
     }
 
 
+    /// <summary>
+    /// Adds a Key Exchange Key: by default as Key Vault requires one, an
+    /// RSA-HSM key whose only operation is import.
+    /// </summary>
+    public KeyVaultKey AddKeyExchangeKey(
+        string name,
+        KeyOperation[]? operations = null,
+        bool hsm = true,
+        bool enabled = true,
+        DateTimeOffset? expiresOn = null )
+    {
+        var key = FakeKey.FromRsa( RSA.Create( 3072 ) );
+        key.Operations = operations ?? [ KeyOperation.Import ];
+        key.Hsm = hsm;
+        key.Enabled = enabled;
+        key.ExpiresOn = expiresOn;
+
+        return Add( name, key ).Result.Value;
+    }
+
+
     /// <inheritdoc />
     public override Task<Response<KeyVaultKey>> ImportKeyAsync( ImportKeyOptions importKeyOptions, CancellationToken cancellationToken = default )
     {
@@ -71,11 +98,85 @@ internal sealed class FakeKeyClient : KeyClient
 
         var jwk = importKeyOptions.Key;
 
+        if ( jwk.T != null )
+            return Add( importKeyOptions.Name, Unwrap( importKeyOptions ) );
+
         var key = jwk.CurveName != null
             ? FakeKey.FromEc( jwk.ToECDsa( includePrivateParameters: true ) )
             : FakeKey.FromRsa( jwk.ToRSA( includePrivateParameters: true ) );
 
         return Add( importKeyOptions.Name, key );
+    }
+
+
+    /// <summary>
+    /// Opens a BYOK transfer blob as the BYOK specification describes it:
+    /// <c>CKM_RSA_AES_KEY_WRAP</c> with RSA-OAEP-SHA1 under the Key Exchange
+    /// Key named by <c>header.kid</c>, over a PKCS#8 private key.
+    /// </summary>
+    private FakeKey Unwrap( ImportKeyOptions options )
+    {
+        var jwk = options.Key;
+        var ec = jwk.KeyType == KvKeyType.EcHsm;
+
+        if ( options.HardwareProtected != true || ( ec == false && jwk.KeyType != KvKeyType.RsaHsm ) || ( ec == true && jwk.CurveName == null ) )
+            throw new RequestFailedException( 400, "A BYOK key must be imported as RSA-HSM or EC-HSM, with its curve." );
+
+        using var blob = JsonDocument.Parse( jwk.T );
+        var root = blob.RootElement;
+        var header = root.GetProperty( "header" );
+
+        if ( root.GetProperty( "schema_version" ).GetString() != "1.0.0"
+            || header.GetProperty( "alg" ).GetString() != "dir"
+            || header.GetProperty( "enc" ).GetString() != "CKM_RSA_AES_KEY_WRAP" )
+            throw new RequestFailedException( 400, "Unsupported transfer blob." );
+
+        var kid = new KeyVaultKeyIdentifier( new Uri( header.GetProperty( "kid" ).GetString()! ) );
+        var kek = Find( kid.Name, kid.Version ?? "" );
+
+        if ( kek == null || kid.Version == null || kek.Operations?.SequenceEqual( [ KeyOperation.Import ] ) != true )
+            throw new RequestFailedException( 400, $"{kid.SourceId} is not a key exchange key." );
+
+        var wrapped = Base64Url.DecodeFromChars( root.GetProperty( "ciphertext" ).GetString() );
+        var size = kek.Rsa!.KeySize / 8;
+
+        byte[] pkcs8;
+
+        try
+        {
+            var aesKey = kek.Rsa.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA1 );
+
+            var engine = new AesWrapPadEngine();
+            engine.Init( false, new KeyParameter( aesKey ) );
+            pkcs8 = engine.Unwrap( wrapped, size, wrapped.Length - size );
+        }
+        catch ( Exception ex ) when ( ex is CryptographicException or InvalidCipherTextException )
+        {
+            throw new RequestFailedException( 400, "The key material cannot be unwrapped." );
+        }
+
+        FakeKey key;
+
+        if ( ec == true )
+        {
+            var ecdsa = ECDsa.Create();
+            ecdsa.ImportPkcs8PrivateKey( pkcs8, out _ );
+
+            if ( new JsonWebKey( ecdsa ).CurveName != jwk.CurveName )
+                throw new RequestFailedException( 400, "The key material is not on the declared curve." );
+
+            key = FakeKey.FromEc( ecdsa );
+        }
+        else
+        {
+            var rsa = RSA.Create();
+            rsa.ImportPkcs8PrivateKey( pkcs8, out _ );
+            key = FakeKey.FromRsa( rsa );
+        }
+
+        key.Hsm = true;
+
+        return key;
     }
 
 
@@ -155,6 +256,18 @@ internal sealed class FakeKey
     /// <summary />
     public RSA? Rsa { get; private init; }
 
+    /// <summary>Allowed operations; the key type's defaults when null.</summary>
+    public IList<KeyOperation>? Operations { get; set; }
+
+    /// <summary />
+    public bool Hsm { get; set; }
+
+    /// <summary />
+    public bool Enabled { get; set; } = true;
+
+    /// <summary />
+    public DateTimeOffset? ExpiresOn { get; set; }
+
 
     /// <summary />
     public static FakeKey FromEc( ECDsa ecdsa ) => new() { Ecdsa = ecdsa };
@@ -169,11 +282,16 @@ internal sealed class FakeKey
     public KeyVaultKey ToKeyVaultKey()
     {
         var jwk = Ecdsa != null
-            ? new JsonWebKey( Ecdsa, includePrivateParameters: false )
-            : new JsonWebKey( Rsa!, includePrivateParameters: false );
+            ? new JsonWebKey( Ecdsa, includePrivateParameters: false, Operations )
+            : new JsonWebKey( Rsa!, includePrivateParameters: false, Operations );
+
+        if ( Hsm == true )
+            jwk.KeyType = Ecdsa != null ? KvKeyType.EcHsm : KvKeyType.RsaHsm;
 
         var segments = Id.Segments;
         var properties = KeyModelFactory.KeyProperties( Id, FakeKeyClient.FakeVaultUri, segments[ ^2 ].TrimEnd( '/' ), segments[ ^1 ] );
+        properties.Enabled = Enabled;
+        properties.ExpiresOn = ExpiresOn;
 
         return KeyModelFactory.KeyVaultKey( properties, jwk );
     }

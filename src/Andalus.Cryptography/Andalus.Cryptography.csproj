@@ -22,6 +22,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Andalus.Cryptography.AwsKms" />
     <InternalsVisibleTo Include="Andalus.Cryptography.GoogleKms" />
+    <InternalsVisibleTo Include="Andalus.Cryptography.KeyVault" />
     <InternalsVisibleTo Include="Andalus.Cryptography.Pkcs11" />
     <InternalsVisibleTo Include="Andalus.Cryptography.Tests" />
   </ItemGroup>

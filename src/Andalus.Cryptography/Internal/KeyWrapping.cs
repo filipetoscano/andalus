@@ -54,23 +54,33 @@ internal static class KeyWrapping
     /// Wraps key material with the PKCS#11 <c>CKM_RSA_AES_KEY_WRAP</c> scheme,
     /// using SHA-256 for OAEP and MGF1.
     /// </summary>
+    internal static byte[] RsaAesKeyWrap( byte[] keyMaterial, RSA wrappingKey )
+    {
+        return RsaAesKeyWrap( keyMaterial, wrappingKey, RSAEncryptionPadding.OaepSHA256 );
+    }
+
+
+    /// <summary>
+    /// Wraps key material with the PKCS#11 <c>CKM_RSA_AES_KEY_WRAP</c> scheme.
+    /// </summary>
     /// <remarks>
     /// <list type="number">
     ///   <item>Generates an ephemeral AES-256 key.</item>
     ///   <item>Wraps the key material with AES Key Wrap with Padding (RFC 5649).</item>
-    ///   <item>Encrypts the AES key with <paramref name="wrappingKey" />, using RSA-OAEP-SHA256.</item>
+    ///   <item>Encrypts the AES key with <paramref name="wrappingKey" />, using <paramref name="padding" />.</item>
     ///   <item>Returns <c>[encrypted AES key][AES-wrapped key material]</c>.</item>
     /// </list>
-    /// This is AWS KMS <c>RSA_AES_KEY_WRAP_SHA_256</c> and Google Cloud KMS
-    /// <c>RSA_OAEP_*_SHA256_AES_256</c>.
+    /// With OAEP-SHA256, this is AWS KMS <c>RSA_AES_KEY_WRAP_SHA_256</c> and
+    /// Google Cloud KMS <c>RSA_OAEP_*_SHA256_AES_256</c>. Azure Key Vault BYOK
+    /// uses OAEP-SHA1.
     /// </remarks>
-    internal static byte[] RsaAesKeyWrap( byte[] keyMaterial, RSA wrappingKey )
+    internal static byte[] RsaAesKeyWrap( byte[] keyMaterial, RSA wrappingKey, RSAEncryptionPadding padding )
     {
         var aesKey = RandomNumberGenerator.GetBytes( 32 );
 
         try
         {
-            var encryptedAesKey = wrappingKey.Encrypt( aesKey, RSAEncryptionPadding.OaepSHA256 );
+            var encryptedAesKey = wrappingKey.Encrypt( aesKey, padding );
 
             // RFC 5649 handles arbitrary-length input (PKCS#8 is not guaranteed 8-byte aligned)
             var engine = new AesWrapPadEngine();

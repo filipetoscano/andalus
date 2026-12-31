@@ -37,6 +37,26 @@ public class KeyWrappingTest
     }
 
 
+    /// <summary>
+    /// Azure Key Vault BYOK encrypts the AES key with RSA-OAEP-SHA1.
+    /// </summary>
+    [Fact]
+    public void RsaAesKeyWrapWithSha1()
+    {
+        var material = RandomNumberGenerator.GetBytes( 67 );
+
+        var wrapped = KeyWrapping.RsaAesKeyWrap( material, WrappingKey, RSAEncryptionPadding.OaepSHA1 );
+
+        var size = WrappingKey.KeySize / 8;
+        Assert.Throws<CryptographicException>( () => WrappingKey.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA256 ) );
+
+        var engine = new AesWrapPadEngine();
+        engine.Init( false, new KeyParameter( WrappingKey.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA1 ) ) );
+
+        Assert.Equal( material, engine.Unwrap( wrapped, size, wrapped.Length - size ) );
+    }
+
+
     /// <summary />
     [Fact]
     public void RsaAesKeyWrapUsesFreshKey()
