@@ -3,7 +3,7 @@
 namespace Andalus.Cli;
 
 /// <summary />
-[Command( "key", Description = "Keypair operations" )]
+[Command( "key", Description = "Key pair operations" )]
 [Subcommand( typeof( Keys.KeyCreateCommand ) )]
 [Subcommand( typeof( Keys.KeyGetCommand ) )]
 [Subcommand( typeof( Keys.KeyImportCommand ) )]
