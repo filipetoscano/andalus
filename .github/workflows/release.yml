@@ -19,8 +19,8 @@ jobs:
 
     # Job permissions replace the workflow's: list everything the job needs
     permissions:
-      contents: read
-      id-token: write
+      contents: write     # gh release create
+      id-token: write     # NuGet/login (OIDC)
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,3 +44,15 @@ jobs:
         run: ./cicd/release.sh
         env:
           NUGET_APIKEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+
+      # In a step of its own, so that only gh sees the token which can write
+      # to the repository. A version with a suffix (v1.2.0-beta.1) is a
+      # pre-release, as it is on nuget.org.
+      - name: GitHub release
+        run: |
+          flags=()
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then flags+=( --prerelease ); fi
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --generate-notes --title "${GITHUB_REF_NAME}" "${flags[@]}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
