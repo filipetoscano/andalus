@@ -68,7 +68,7 @@ Providers
 |--------------|---------------|--------------------------------|--------|---------------------
 | Memory, File | ✓             | ✓                              | ✓      | key name
 | AWS KMS      | ✓             | ✓                              | ✓      | key ARN
-| Google KMS   | ✓             | ✓ (hash bound to key)          |        | key version name
+| Google KMS   | ✓             | ✓ (hash bound to key)          | ✓      | key version name
 | Key Vault    | ✓             | ✓ (hash paired with curve)     | ✓      | key URI
 | PKCS#11      | ✓             | ✓                              |        | hex `CKA_ID`, or `CKA_LABEL`
 | Thales CADP  | ✓             |                                |        | CipherTrust key name

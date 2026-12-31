@@ -1,14 +1,20 @@
 ﻿using Google.Api.Gax.Grpc;
 using Google.Cloud.Kms.V1;
+using Google.LongRunning;
 using Google.Protobuf;
+using Grpc.Core;
 using Org.BouncyCastle.Asn1;
 using Org.BouncyCastle.Asn1.Nist;
 using Org.BouncyCastle.Asn1.X509;
 using Org.BouncyCastle.Crypto.Encodings;
 using Org.BouncyCastle.Crypto.Engines;
+using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Security;
 using System.Security.Cryptography;
 using Algorithm = Google.Cloud.Kms.V1.CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm;
+using Empty = Google.Protobuf.WellKnownTypes.Empty;
+using Timestamp = Google.Protobuf.WellKnownTypes.Timestamp;
+using VersionState = Google.Cloud.Kms.V1.CryptoKeyVersion.Types.CryptoKeyVersionState;
 
 namespace Andalus.Cryptography.GoogleKms.Tests;
 
@@ -272,6 +278,224 @@ public class GoogleKmsProviderTest
     }
 
 
+    /// <summary>
+    /// The fake unwraps the material the way Google does, then signs with it:
+    /// a wrong wrap or PKCS#8 encoding fails here.
+    /// </summary>
+    [Theory]
+    [InlineData( KeyType.EcdsaP256, Algorithm.EcSignP256Sha256 )]
+    [InlineData( KeyType.EcdsaP384, Algorithm.EcSignP384Sha384 )]
+    [InlineData( KeyType.EcdsaSecp256k1, Algorithm.EcSignSecp256K1Sha256 )]
+    [InlineData( KeyType.Rsa2048, Algorithm.RsaSignPkcs12048Sha256 )]
+    public async Task ImportRoundtrip( KeyType keyType, Algorithm expected )
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        var keyPair = KeyPair.CreateKey( keyType );
+
+        var key = await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = keyType }, keyPair, ct );
+
+        Assert.Equal( "projects/p/locations/l/keyRings/r/cryptoKeys/imp/cryptoKeyVersions/1", key.KeyId );
+        Assert.Equal( keyType, key.KeyType );
+        Assert.Equal( expected, Assert.Single( kms.Imports ).Algorithm );
+        Assert.Equal( keyPair.GetPublicKeyBytes(), await p.GetPublicKeyAsync( key, ct ) );
+
+        var han = keyType.DefaultHashAlgorithm();
+        var digest = HashData( han, [ 1, 2, 3 ] );
+        var result = await p.SignHashAsync( key, digest, han, ct );
+
+        Assert.True( await p.VerifyHashAsync( key, digest, result.Signature, han, ct ) );
+        Assert.Empty( kms.Destroyed );
+        Assert.Empty( kms.DeletedKeys );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task ImportCreatesImportOnlyKey()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+
+        await p.ImportKeyPairAsync( new KeyCreationOptions()
+        {
+            KeyName = "imp",
+            KeyType = KeyType.EcdsaP256,
+            Tags = { [ "env" ] = "test" },
+        }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+
+        var job = Assert.Single( kms.ImportJobs );
+        Assert.Equal( ImportJob.Types.ImportMethod.RsaOaep3072Sha256Aes256, job.ImportJob.ImportMethod );
+        Assert.Equal( ProtectionLevel.Hsm, job.ImportJob.ProtectionLevel );
+
+        var created = kms.Created!;
+        Assert.Equal( "imp", created.CryptoKeyId );
+        Assert.True( created.SkipInitialVersionCreation );
+        Assert.True( created.CryptoKey.ImportOnly );
+        Assert.Equal( Algorithm.EcSignP256Sha256, created.CryptoKey.VersionTemplate.Algorithm );
+        Assert.Equal( ProtectionLevel.Hsm, created.CryptoKey.VersionTemplate.ProtectionLevel );
+        Assert.Equal( "test", created.CryptoKey.Labels[ "env" ] );
+
+        var import = Assert.Single( kms.Imports );
+        Assert.Equal( "projects/p/locations/l/keyRings/r/cryptoKeys/imp", import.Parent );
+        Assert.EndsWith( job.ImportJobId, import.ImportJob );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task ImportWaitsForJobAndVersion()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        kms.JobPendingPolls = 1;
+        kms.VersionStates.Enqueue( VersionState.PendingImport );
+        kms.VersionStates.Enqueue( VersionState.PendingImport );
+
+        var key = await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+
+        Assert.Equal( 1, kms.GetImportJobCalls );
+        Assert.Equal( 2, kms.GetVersionCalls );
+        Assert.EndsWith( "/cryptoKeyVersions/1", key.KeyId );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task ImportReusesActiveJob()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+
+        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "a", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "b", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+
+        Assert.Single( kms.ImportJobs );
+        Assert.Equal( kms.Imports[ 0 ].ImportJob, kms.Imports[ 1 ].ImportJob );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task ImportReplacesExpiringJob()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        kms.JobLifetime = TimeSpan.FromMinutes( 30 );
+
+        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "a", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "b", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+
+        Assert.Equal( 2, kms.ImportJobs.Count );
+        Assert.NotEqual( kms.Imports[ 0 ].ImportJob, kms.Imports[ 1 ].ImportJob );
+    }
+
+
+    /// <summary>
+    /// A failed import reports Google's reason, and deletes the failed
+    /// version and then the empty key.
+    /// </summary>
+    [Fact]
+    public async Task ImportFailedReportsReason()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        kms.VersionStates.Enqueue( VersionState.ImportFailed );
+
+        var ex = await Assert.ThrowsAsync<CryptographicException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.Contains( FakeKms.FailureReason, ex.Message );
+        Assert.EndsWith( "/cryptoKeys/imp/cryptoKeyVersions/1", Assert.Single( kms.DeletedVersions ) );
+        Assert.EndsWith( "/cryptoKeys/imp", Assert.Single( kms.DeletedKeys ) );
+        Assert.Empty( kms.Destroyed );
+    }
+
+
+    /// <summary>
+    /// When Google serves another public key, the imported version cannot be
+    /// deleted: it is destroyed instead, and the key is kept.
+    /// </summary>
+    [Fact]
+    public async Task ImportDestroysVersionWhenPublicKeyDiffers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        kms.ServeOtherKey = true;
+
+        await Assert.ThrowsAsync<CryptographicException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.EndsWith( "/cryptoKeys/imp/cryptoKeyVersions/1", Assert.Single( kms.Destroyed ) );
+        Assert.Empty( kms.DeletedKeys );
+    }
+
+
+    /// <summary>
+    /// Checked before anything is created: a failed import uses up the name.
+    /// </summary>
+    [Fact]
+    public async Task ImportRejectsMismatchedKeyPair()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        var keyPair = new KeyPair()
+        {
+            KeyType = KeyType.EcdsaP256,
+            PrivatePem = KeyPair.CreateKey( KeyType.EcdsaP256 ).PrivatePem,
+            PublicPem = KeyPair.CreateKey( KeyType.EcdsaP256 ).PublicPem,
+        };
+
+        await Assert.ThrowsAsync<ArgumentException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, keyPair, ct ) );
+        await Assert.ThrowsAsync<ArgumentException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.Rsa2048 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.Empty( kms.ImportJobs );
+        Assert.Null( kms.Created );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task RemoveDestroysVersion()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+
+        var result = await p.RemoveKeyPairAsync( Ref( KeyType.EcdsaP256 ), ct );
+
+        Assert.Equal( VersionName, Assert.Single( kms.Destroyed ) );
+        Assert.True( result.CompleteAsync!.IsCompletedSuccessfully );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task RemoveTwiceThrows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, _) = Create();
+
+        await p.RemoveKeyPairAsync( Ref( KeyType.EcdsaP256 ), ct );
+
+        await Assert.ThrowsAsync<InvalidOperationException>( () => p.RemoveKeyPairAsync( Ref( KeyType.EcdsaP256 ), ct ) );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task RemoveClearsAlgorithmCache()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        var key = await p.CreateKeyPairAsync( new KeyCreationOptions() { KeyName = "k", KeyType = KeyType.EcdsaP256 }, ct );
+
+        await p.GetRequiredHashAlgorithmAsync( key, ct );
+        Assert.Equal( 0, kms.GetPublicKeyCalls );
+
+        await p.RemoveKeyPairAsync( key, ct );
+        await p.GetRequiredHashAlgorithmAsync( key, ct );
+        Assert.Equal( 1, kms.GetPublicKeyCalls );
+    }
+
+
     /// <summary />
     private static AsymmetricAlgorithm NewKey( KeyType keyType ) => keyType switch
     {
@@ -319,6 +543,37 @@ public class GoogleKmsProviderTest
     /// </summary>
     private sealed class FakeKms : KeyManagementServiceClient
     {
+        /// <summary>Imported material is unwrapped with this key, as Google does.</summary>
+        private static readonly RSA WrappingKey = RSA.Create( 3072 );
+
+        public const string FailureReason = "Key material is malformed";
+
+        /// <summary>Number of polls which report the import job as still generating.</summary>
+        public int JobPendingPolls { get; set; }
+
+        public TimeSpan JobLifetime { get; set; } = TimeSpan.FromDays( 3 );
+
+        /// <summary>
+        /// States reported by the import call and then by version polls, before
+        /// the default behaviour.
+        /// </summary>
+        public Queue<VersionState> VersionStates { get; } = new();
+
+        /// <summary>Serve another public key after an import.</summary>
+        public bool ServeOtherKey { get; set; }
+
+        public int GetImportJobCalls { get; private set; }
+
+        public List<CreateImportJobRequest> ImportJobs { get; } = new();
+
+        public List<ImportCryptoKeyVersionRequest> Imports { get; } = new();
+
+        public List<string> Destroyed { get; } = new();
+
+        public List<string> DeletedVersions { get; } = new();
+
+        public List<string> DeletedKeys { get; } = new();
+
         public Algorithm Algorithm { get; set; }
 
         /// <summary>Real key to sign with and serve the public key of, when set.</summary>
@@ -360,9 +615,11 @@ public class GoogleKmsProviderTest
         {
             this.GetVersionCalls++;
 
-            var state = this.GetVersionCalls <= this.PendingPolls
-                ? CryptoKeyVersion.Types.CryptoKeyVersionState.PendingGeneration
-                : CryptoKeyVersion.Types.CryptoKeyVersionState.Enabled;
+            var state = this.VersionStates.Count > 0
+                ? this.VersionStates.Dequeue()
+                : this.GetVersionCalls <= this.PendingPolls
+                    ? VersionState.PendingGeneration
+                    : VersionState.Enabled;
 
             return Task.FromResult( new CryptoKeyVersion()
             {
@@ -370,6 +627,104 @@ public class GoogleKmsProviderTest
                 State = state,
                 Algorithm = this.Created?.CryptoKey.VersionTemplate.Algorithm ?? this.Algorithm,
             } );
+        }
+
+
+        public override Task<ImportJob> CreateImportJobAsync( CreateImportJobRequest request, CallSettings? callSettings = null )
+        {
+            this.ImportJobs.Add( request );
+
+            var job = request.ImportJob.Clone();
+            job.Name = $"{request.Parent}/importJobs/{request.ImportJobId}";
+            job.ExpireTime = Timestamp.FromDateTime( DateTime.UtcNow + this.JobLifetime );
+            job.State = this.JobPendingPolls > 0 ? ImportJob.Types.ImportJobState.PendingGeneration : ImportJob.Types.ImportJobState.Active;
+
+            if ( job.State == ImportJob.Types.ImportJobState.Active )
+                job.PublicKey = new ImportJob.Types.WrappingPublicKey() { Pem = WrappingKey.ExportSubjectPublicKeyInfoPem() };
+
+            return Task.FromResult( job );
+        }
+
+
+        public override Task<ImportJob> GetImportJobAsync( GetImportJobRequest request, CallSettings? callSettings = null )
+        {
+            this.GetImportJobCalls++;
+
+            var job = this.ImportJobs.Last().ImportJob.Clone();
+            job.Name = request.Name;
+            job.ExpireTime = Timestamp.FromDateTime( DateTime.UtcNow + this.JobLifetime );
+
+            if ( this.GetImportJobCalls < this.JobPendingPolls )
+            {
+                job.State = ImportJob.Types.ImportJobState.PendingGeneration;
+            }
+            else
+            {
+                job.State = ImportJob.Types.ImportJobState.Active;
+                job.PublicKey = new ImportJob.Types.WrappingPublicKey() { Pem = WrappingKey.ExportSubjectPublicKeyInfoPem() };
+            }
+
+            return Task.FromResult( job );
+        }
+
+
+        /// <summary>
+        /// Unwraps RSA_OAEP_3072_SHA256_AES_256: [RSA-OAEP(AES key)][AES-KWP(PKCS#8)].
+        /// </summary>
+        public override Task<CryptoKeyVersion> ImportCryptoKeyVersionAsync( ImportCryptoKeyVersionRequest request, CallSettings? callSettings = null )
+        {
+            this.Imports.Add( request );
+
+            var wrapped = request.WrappedKey.ToByteArray();
+            var size = WrappingKey.KeySize / 8;
+            var aesKey = WrappingKey.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA256 );
+
+            var engine = new AesWrapPadEngine();
+            engine.Init( false, new KeyParameter( aesKey ) );
+            var pkcs8 = engine.Unwrap( wrapped, size, wrapped.Length - size );
+
+            AsymmetricAlgorithm key = request.Algorithm.ToString().StartsWith( "Ec", StringComparison.Ordinal ) ? ECDsa.Create() : RSA.Create();
+            key.ImportPkcs8PrivateKey( pkcs8, out _ );
+
+            this.Key = this.ServeOtherKey ? ECDsa.Create( ECCurve.NamedCurves.nistP256 ) : key;
+
+            var state = this.VersionStates.Count > 0 ? this.VersionStates.Dequeue() : VersionState.Enabled;
+
+            return Task.FromResult( new CryptoKeyVersion()
+            {
+                Name = $"{request.Parent}/cryptoKeyVersions/1",
+                State = state,
+                Algorithm = request.Algorithm,
+                ImportFailureReason = state == VersionState.ImportFailed ? FailureReason : "",
+            } );
+        }
+
+
+        public override Task<CryptoKeyVersion> DestroyCryptoKeyVersionAsync( DestroyCryptoKeyVersionRequest request, CallSettings? callSettings = null )
+        {
+            if ( this.Destroyed.Contains( request.Name ) == true )
+                throw new RpcException( new Status( StatusCode.FailedPrecondition, "already destroyed" ) );
+
+            this.Destroyed.Add( request.Name );
+
+            return Task.FromResult( new CryptoKeyVersion() { Name = request.Name, State = VersionState.DestroyScheduled } );
+        }
+
+
+        public override Task<Operation<Empty, DeleteCryptoKeyVersionMetadata>> DeleteCryptoKeyVersionAsync( DeleteCryptoKeyVersionRequest request, CallSettings? callSettings = null )
+        {
+            this.DeletedVersions.Add( request.Name );
+
+            // The provider does not wait for the operation
+            return Task.FromResult<Operation<Empty, DeleteCryptoKeyVersionMetadata>>( null! );
+        }
+
+
+        public override Task<Operation<Empty, DeleteCryptoKeyMetadata>> DeleteCryptoKeyAsync( DeleteCryptoKeyRequest request, CallSettings? callSettings = null )
+        {
+            this.DeletedKeys.Add( request.Name );
+
+            return Task.FromResult<Operation<Empty, DeleteCryptoKeyMetadata>>( null! );
         }
 
 
