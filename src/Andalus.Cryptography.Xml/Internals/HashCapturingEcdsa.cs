@@ -3,36 +3,20 @@
 namespace Andalus.Cryptography.Xml.Internals;
 
 /// <summary>
-/// ECDsa proxy that delegates signing to the crypto provider.
+/// ECDSA key which records the hash that SignedXml asks it to sign.
 /// </summary>
-/// <remarks>
-/// SignedXml expects ECDSA signatures in IEEE P1363 format.
-/// </remarks>
-internal sealed class HsmEcdsa : ECDsa
+internal sealed class HashCapturingEcdsa : ECDsa, IHashCapture
 {
-    private readonly ICryptoProvider _provider;
-    private readonly KeyReference _key;
-    private readonly HashAlgorithmName _hashAlgorithm;
+    /// <inheritdoc />
+    public byte[]? Hash { get; private set; }
 
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="HsmEcdsa" /> class.
+    /// Initializes a new instance of the <see cref="HashCapturingEcdsa" /> class.
     /// </summary>
-    /// <param name="provider">Crypto provider.</param>
     /// <param name="key">Key reference.</param>
-    /// <param name="hashAlgorithm">Hash algorithm.</param>
-    public HsmEcdsa( ICryptoProvider provider, KeyReference key, HashAlgorithmName? hashAlgorithm = null )
+    public HashCapturingEcdsa( KeyReference key )
     {
-        _provider = provider;
-        _key = key;
-
-        _hashAlgorithm = hashAlgorithm ?? key.KeyType switch
-        {
-            KeyType.EcdsaP384 => HashAlgorithmName.SHA384,
-            KeyType.EcdsaP521 => HashAlgorithmName.SHA512,
-            _ => HashAlgorithmName.SHA256,
-        };
-
         LegalKeySizesValue =
         [
             new KeySizes( 256, 256, 0 ),
@@ -54,12 +38,10 @@ internal sealed class HsmEcdsa : ECDsa
     /// <inheritdoc />
     public override byte[] SignHash( byte[] hash )
     {
-        var result = _provider
-            .SignHashAsync( _key, hash, _hashAlgorithm )
-            .GetAwaiter().GetResult();
+        this.Hash = hash;
 
-        // Provider returns DER; SignedXml expects IEEE P1363 for ECDSA
-        return SignatureFormat.ConvertDerToIeeeP1363( result.Signature, _key.KeyType.CurveOrder() );
+        // Placeholder: replaced by the provider's signature
+        return [];
     }
 
 

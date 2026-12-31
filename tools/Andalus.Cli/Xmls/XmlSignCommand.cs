@@ -88,7 +88,7 @@ public class XmlSignCommand
          */
         KeyReference key = this.KeyReference!;
         var han = await _crypto.ResolveHashAlgorithmAsync( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
-        var signed = XmlDigSig.Sign( this.SignatureType, doc, _crypto, key, han, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( this.SignatureType, doc, _crypto, key, han, new XmlDigSigOptions()
         {
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.Issuer,
             Certificate = x509,

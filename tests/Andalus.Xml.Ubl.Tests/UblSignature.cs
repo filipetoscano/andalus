@@ -30,7 +30,7 @@ public class UblSignature
     [InlineData( KeyType.Rsa2048 )]
     [InlineData( KeyType.Rsa3072 )]
     [InlineData( KeyType.Rsa4096 )]
-    public void SignIssuer( KeyType keyType )
+    public async Task SignIssuer( KeyType keyType )
     {
         var doc = _f.Load( "MicroDocument.xml" );
 
@@ -46,7 +46,7 @@ public class UblSignature
          */
         var b = _f.Get( keyType );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = issuer,
@@ -68,7 +68,7 @@ public class UblSignature
     [Theory]
     [InlineData( KeyType.EcdsaSecp256k1, KeyType.EcdsaP256 )]
     [InlineData( KeyType.Rsa2048, KeyType.Rsa4096 )]
-    public void DoubleSignature( KeyType issuer, KeyType buyer )
+    public async Task DoubleSignature( KeyType issuer, KeyType buyer )
     {
         var doc = _f.Load( "MicroDocument.xml" );
 
@@ -86,7 +86,7 @@ public class UblSignature
         /*
          * 
          */
-        var signedByIssuer = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signedByIssuer = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement1,
@@ -101,7 +101,7 @@ public class UblSignature
         /*
          * 
          */
-        var signedByBuyer = XmlDigSig.Sign( SignatureType.Enveloped, signedByIssuer, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signedByBuyer = await XmlDigSig.SignAsync( SignatureType.Enveloped, signedByIssuer, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement2,
@@ -123,7 +123,7 @@ public class UblSignature
     [Theory]
     [InlineData( KeyType.EcdsaSecp256k1, KeyType.EcdsaP256, KeyType.EcdsaP384 )]
     [InlineData( KeyType.Rsa2048, KeyType.Rsa3072, KeyType.Rsa4096 )]
-    public void TripleSignature( KeyType issuer, KeyType buyer, KeyType other )
+    public async Task TripleSignature( KeyType issuer, KeyType buyer, KeyType other )
     {
         var doc = _f.Load( "MicroDocument.xml" );
 
@@ -143,7 +143,7 @@ public class UblSignature
         /*
          * 
          */
-        var signed1 = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed1 = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement1,
@@ -158,7 +158,7 @@ public class UblSignature
         /*
          * 
          */
-        var signed2 = XmlDigSig.Sign( SignatureType.Enveloped, signed1, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed2 = await XmlDigSig.SignAsync( SignatureType.Enveloped, signed1, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement2,
@@ -173,7 +173,7 @@ public class UblSignature
         /*
          * 
          */
-        var signed3 = XmlDigSig.Sign( SignatureType.Enveloped, signed2, _cp, b3.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed3 = await XmlDigSig.SignAsync( SignatureType.Enveloped, signed2, _cp, b3.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement3,

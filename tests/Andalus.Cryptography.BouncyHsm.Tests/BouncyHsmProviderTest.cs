@@ -126,7 +126,7 @@ public class BouncyHsmProviderTest
             var doc = new XmlDocument() { PreserveWhitespace = true };
             doc.LoadXml( "<invoice><total>10.00</total></invoice>" );
 
-            var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, p, key, new HashAlgorithmName( hash ), new XmlDigSigOptions()
+            var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, p, key, new HashAlgorithmName( hash ), new XmlDigSigOptions()
             {
                 Certificate = cert,
                 AddKeyInfo = KeyInfoPart.Certificate,

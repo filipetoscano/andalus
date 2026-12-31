@@ -3,27 +3,23 @@
 namespace Andalus.Cryptography.Xml.Internals;
 
 /// <summary>
-/// RSA proxy that delegates signing to the crypto provider.
+/// RSA key which records the hash that SignedXml asks it to sign.
 /// </summary>
 /// <remarks>
 /// SignedXml expects RSA signatures in PKCS#1 v1.5 format.
 /// </remarks>
-internal sealed class HsmRsa : RSA
+internal sealed class HashCapturingRsa : RSA, IHashCapture
 {
-    private readonly ICryptoProvider _provider;
-    private readonly KeyReference _key;
+    /// <inheritdoc />
+    public byte[]? Hash { get; private set; }
 
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="HsmRsa" /> class.
+    /// Initializes a new instance of the <see cref="HashCapturingRsa" /> class.
     /// </summary>
-    /// <param name="provider">Crypto provider.</param>
     /// <param name="key">Key reference.</param>
-    public HsmRsa( ICryptoProvider provider, KeyReference key )
+    public HashCapturingRsa( KeyReference key )
     {
-        _provider = provider;
-        _key = key;
-
         LegalKeySizesValue = [ new KeySizes( 2048, 4096, 1024 ) ];
         KeySize = key.KeyType switch
         {
@@ -44,11 +40,10 @@ internal sealed class HsmRsa : RSA
         if ( padding != RSASignaturePadding.Pkcs1 )
             throw new NotSupportedException( $"Unsupported padding: {padding}" );
 
-        var result = _provider
-            .SignHashAsync( _key, hash, hashAlgorithm )
-            .GetAwaiter().GetResult();
+        this.Hash = hash;
 
-        return result.Signature;
+        // Placeholder: replaced by the provider's signature
+        return [];
     }
 
 

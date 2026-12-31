@@ -49,7 +49,7 @@ public class XadesTs101903Tests
     [InlineData( XmlCanonicalization.XmlDsigC14NTransform, XmlCanonicalization.XmlDsigC14NTransform )]
     [InlineData( XmlCanonicalization.XmlDsigExcC14NTransform, null )]
     [InlineData( XmlCanonicalization.XmlDsigExcC14NTransform, XmlCanonicalization.XmlDsigC14NTransform )]
-    public void Enveloped_Ok( XmlCanonicalization canon, XmlCanonicalization? xades )
+    public async Task Enveloped_Ok( XmlCanonicalization canon, XmlCanonicalization? xades )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
@@ -65,7 +65,7 @@ public class XadesTs101903Tests
             AddKeyInfo = KeyInfoPart.Certificate,
         };
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
 
 
         /*
@@ -80,7 +80,7 @@ public class XadesTs101903Tests
     [Theory]
     [InlineData( XmlCanonicalization.XmlDsigC14NTransform )]
     [InlineData( XmlCanonicalization.XmlDsigExcC14NTransform )]
-    public void Enveloping_Ok( XmlCanonicalization canon )
+    public async Task Enveloping_Ok( XmlCanonicalization canon )
     {
         var b = _f.Get( KeyType.Rsa2048 );
 
@@ -95,7 +95,7 @@ public class XadesTs101903Tests
             AddKeyInfo = KeyInfoPart.Certificate,
         };
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
 
 
         /*
@@ -110,7 +110,7 @@ public class XadesTs101903Tests
     [Theory]
     [InlineData( XmlCanonicalization.XmlDsigC14NTransform )]
     [InlineData( XmlCanonicalization.XmlDsigExcC14NTransform )]
-    public void Detached_Ok( XmlCanonicalization canon )
+    public async Task Detached_Ok( XmlCanonicalization canon )
     {
         var b = _f.Get( KeyType.Rsa2048 );
 
@@ -125,7 +125,7 @@ public class XadesTs101903Tests
             AddKeyInfo = KeyInfoPart.Certificate,
         };
 
-        var detached = XmlDigSig.Sign( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
+        var detached = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
 
 
         /*

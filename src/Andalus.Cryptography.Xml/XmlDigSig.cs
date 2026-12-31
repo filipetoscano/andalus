@@ -384,40 +384,49 @@ public class XmlDigSig
     }
 
 
-    /// <summary />
-    public static XmlDocument Sign(
+    /// <summary>
+    /// Signs a document, with a signature of the given type.
+    /// </summary>
+    /// <param name="signatureType">Signature type.</param>
+    /// <param name="document">Document to sign.</param>
+    /// <param name="provider">Provider which holds the key.</param>
+    /// <param name="key">Signing key.</param>
+    /// <param name="hashAlgorithm">Hash algorithm.</param>
+    /// <param name="options">Options.</param>
+    /// <param name="cancellationToken">Cancels the provider's signing call.</param>
+    public static Task<XmlDocument> SignAsync(
         SignatureType signatureType,
         XmlDocument document,
         ICryptoProvider provider,
         KeyReference key,
         HashAlgorithmName hashAlgorithm,
-        XmlDigSigOptions? options = null
+        XmlDigSigOptions? options = null,
+        CancellationToken cancellationToken = default
     )
     {
-        if ( signatureType == SignatureType.Enveloped )
-            return SignEnveloped( document, provider, key, hashAlgorithm, options );
-
-        if ( signatureType == SignatureType.Enveloping )
-            return SignEnveloping( document, provider, key, hashAlgorithm, options );
-
-        if ( signatureType == SignatureType.Detached )
-            return SignDetached( document, provider, key, hashAlgorithm, options );
-
-        throw new ArgumentOutOfRangeException( nameof( signatureType ) );
+        return signatureType switch
+        {
+            SignatureType.Enveloped => SignEnvelopedAsync( document, provider, key, hashAlgorithm, options, cancellationToken ),
+            SignatureType.Enveloping => SignEnvelopingAsync( document, provider, key, hashAlgorithm, options, cancellationToken ),
+            SignatureType.Detached => SignDetachedAsync( document, provider, key, hashAlgorithm, options, cancellationToken ),
+            _ => throw new ArgumentOutOfRangeException( nameof( signatureType ) ),
+        };
     }
 
 
     /// <summary />
-    public static XmlDocument SignEnveloped(
+    public static async Task<XmlDocument> SignEnvelopedAsync(
         XmlDocument document,
         ICryptoProvider provider,
         KeyReference key,
         HashAlgorithmName hashAlgorithm,
-        XmlDigSigOptions? options = null )
+        XmlDigSigOptions? options = null,
+        CancellationToken cancellationToken = default )
     {
         Check( nameof( document ), document );
         options ??= new XmlDigSigOptions();
         EnsurePropertiesIdIsFree( document, options );
+        cancellationToken.ThrowIfCancellationRequested();
 
 
         /*
@@ -446,7 +455,7 @@ public class XmlDigSig
         /*
          *
          */
-        var xmlSig = ComputeSignature( signedXml, provider, key, hashAlgorithm, options );
+        var xmlSig = await ComputeSignatureAsync( signedXml, provider, key, hashAlgorithm, options, cancellationToken ).ConfigureAwait( false );
         var docSig = (XmlElement) document.ImportNode( xmlSig, true );
 
         enveloped.PlaceSignature( document, docSig );
@@ -456,16 +465,18 @@ public class XmlDigSig
 
 
     /// <summary />
-    public static XmlDocument SignEnveloping(
+    public static async Task<XmlDocument> SignEnvelopingAsync(
         XmlDocument document,
         ICryptoProvider provider,
         KeyReference key,
         HashAlgorithmName hashAlgorithm,
-        XmlDigSigOptions? options = null )
+        XmlDigSigOptions? options = null,
+        CancellationToken cancellationToken = default )
     {
         Check( nameof( document ), document );
         options ??= new XmlDigSigOptions();
         EnsurePropertiesIdIsFree( document, options );
+        cancellationToken.ThrowIfCancellationRequested();
 
 
         /*
@@ -493,7 +504,7 @@ public class XmlDigSig
         /*
          *
          */
-        var xmlSig = ComputeSignature( signedXml, provider, key, hashAlgorithm, options );
+        var xmlSig = await ComputeSignatureAsync( signedXml, provider, key, hashAlgorithm, options, cancellationToken ).ConfigureAwait( false );
         doc.AppendChild( doc.ImportNode( xmlSig, true ) );
 
         return doc;
@@ -501,16 +512,18 @@ public class XmlDigSig
 
 
     /// <summary />
-    public static XmlDocument SignDetached(
+    public static async Task<XmlDocument> SignDetachedAsync(
         XmlDocument document,
         ICryptoProvider provider,
         KeyReference key,
         HashAlgorithmName hashAlgorithm,
-        XmlDigSigOptions? options = null )
+        XmlDigSigOptions? options = null,
+        CancellationToken cancellationToken = default )
     {
         Check( nameof( document ), document );
         options ??= new XmlDigSigOptions();
         EnsurePropertiesIdIsFree( document, options );
+        cancellationToken.ThrowIfCancellationRequested();
 
 
         /*
@@ -532,7 +545,7 @@ public class XmlDigSig
         /*
          *
          */
-        var signature = ComputeSignature( signedXml, provider, key, hashAlgorithm, options );
+        var signature = await ComputeSignatureAsync( signedXml, provider, key, hashAlgorithm, options, cancellationToken ).ConfigureAwait( false );
 
         var doc = new XmlDocument() { PreserveWhitespace = true };
         var root = doc.ImportNode( signature, true );
@@ -663,17 +676,30 @@ public class XmlDigSig
     }
 
 
-    /// <summary />
-    private static XmlElement ComputeSignature(
+    /// <summary>
+    /// Signs in two steps. <see cref="SignedXml.ComputeSignature()" /> digests
+    /// the references and hashes <c>ds:SignedInfo</c>, with a key which only
+    /// records that hash. Then the provider signs the hash, asynchronously, and
+    /// its signature replaces the placeholder value.
+    /// </summary>
+    /// <remarks>
+    /// <c>ComputeSignature</c> is synchronous: calling the provider from within
+    /// it would mean blocking on an asynchronous call, which deadlocks under a
+    /// single-threaded synchronization context (UI, legacy ASP.NET) and cannot
+    /// be cancelled.
+    /// </remarks>
+    private static async Task<XmlElement> ComputeSignatureAsync(
         SignedXml signedXml,
         ICryptoProvider provider,
         KeyReference key,
         HashAlgorithmName hashAlgorithm,
-        XmlDigSigOptions options )
+        XmlDigSigOptions options,
+        CancellationToken cancellationToken )
     {
-        using var proxy = CreateSigningProxy( provider, key, hashAlgorithm );
+        var family = key.KeyType.Family();
+        using var capture = CreateHashCapture( key );
 
-        signedXml.SigningKey = proxy;
+        signedXml.SigningKey = capture;
         signedXml.SignedInfo!.CanonicalizationMethod = options.Canonicalization.ToAlgorithmUrl();
         signedXml.SignedInfo.SignatureMethod = ToSignatureMethod( key.KeyType.Family(), hashAlgorithm );
 
@@ -687,9 +713,20 @@ public class XmlDigSig
 
 
         /*
-         * 
+         * The signature value is not part of SignedInfo: replacing it does not
+         * change the hash which the provider signs.
          */
         signedXml.ComputeSignature();
+
+        var hash = ( (IHashCapture) capture ).Hash
+            ?? throw new InvalidOperationException( "SignedXml did not ask for a signature." );
+
+        var result = await provider.SignHashAsync( key, hash, hashAlgorithm, cancellationToken ).ConfigureAwait( false );
+
+        // Provider returns DER for ECDSA; XML-DSig expects IEEE P1363
+        signedXml.Signature.SignatureValue = family == KeyFamily.Ecdsa
+            ? SignatureFormat.ConvertDerToIeeeP1363( result.Signature, key.KeyType.CurveOrder() )
+            : result.Signature;
 
         return signedXml.GetXml();
     }
@@ -715,19 +752,15 @@ public class XmlDigSig
 
 
     /// <summary>
-    /// Creates a proxy <see cref="AsymmetricAlgorithm"/> that delegates
-    /// <c>SignHash</c> to the <see cref="ICryptoProvider"/>. This lets
-    /// <see cref="SignedXml.ComputeSignature"/> use the HSM transparently.
+    /// A key for <see cref="SignedXml" /> which records the hash to sign,
+    /// instead of signing it.
     /// </summary>
-    private static AsymmetricAlgorithm CreateSigningProxy(
-        ICryptoProvider provider,
-        KeyReference key,
-        HashAlgorithmName hashAlgorithm )
+    private static AsymmetricAlgorithm CreateHashCapture( KeyReference key )
     {
         return key.KeyType.Family() switch
         {
-            KeyFamily.Ecdsa => new HsmEcdsa( provider, key, hashAlgorithm ),
-            KeyFamily.Rsa => new HsmRsa( provider, key ),
+            KeyFamily.Ecdsa => new HashCapturingEcdsa( key ),
+            KeyFamily.Rsa => new HashCapturingRsa( key ),
 
             _ => throw new NotSupportedException( $"Key type '{key.KeyType}' is not supported." )
         };

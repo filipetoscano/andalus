@@ -81,7 +81,7 @@ public class UblSignCommand
          */
         KeyReference key = this.KeyReference!;
         var han = await _crypto.ResolveHashAlgorithmAsync( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _crypto, key, han, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _crypto, key, han, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             Canonicalization = XmlCanonicalization.XmlDsigC14N11Transform,

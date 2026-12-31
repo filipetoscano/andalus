@@ -23,7 +23,7 @@ public class XmlDigSigTests
 
     /// <summary />
     [Fact]
-    public void IsSigned()
+    public async Task IsSigned()
     {
         var doc = new XmlDocument() { PreserveWhitespace = true };
         doc.LoadXml( @"<root></root>" );
@@ -36,7 +36,7 @@ public class XmlDigSigTests
          */
         var b = _f.Get( KeyType.Rsa2048 );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
         } );
 
@@ -49,7 +49,7 @@ public class XmlDigSigTests
     [InlineData( SignatureType.Enveloped )]
     [InlineData( SignatureType.Enveloping )]
     [InlineData( SignatureType.Detached )]
-    public void RequiresPreserveWhitespace( SignatureType signatureType )
+    public async Task RequiresPreserveWhitespace( SignatureType signatureType )
     {
         var doc = new XmlDocument() { PreserveWhitespace = false };
         doc.LoadXml( @"<root></root>" );
@@ -60,9 +60,9 @@ public class XmlDigSigTests
          */
         var b = _f.Get( KeyType.Rsa2048 );
 
-        var ex = Assert.Throws<ArgumentException>( () =>
+        var ex = await Assert.ThrowsAsync<ArgumentException>( async () =>
         {
-            XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+            await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
             {
             } );
         } );
@@ -77,7 +77,7 @@ public class XmlDigSigTests
     [InlineData( XmlCanonicalization.XmlDsigC14N11WithCommentsTransform )]
     [InlineData( XmlCanonicalization.XmlDsigExcC14NTransform )]
     [InlineData( XmlCanonicalization.XmlDsigExcC14NWithCommentsTransform )]
-    public void Canonicalization( XmlCanonicalization canonicalization )
+    public async Task Canonicalization( XmlCanonicalization canonicalization )
     {
         var doc = new XmlDocument() { PreserveWhitespace = true };
         doc.LoadXml( @"<root>
@@ -94,7 +94,7 @@ public class XmlDigSigTests
          */
         var b = _f.Get( KeyType.EcdsaP256 );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Canonicalization = canonicalization,
             Certificate = b.Certificate,
@@ -142,7 +142,7 @@ public class XmlDigSigTests
     [Theory]
     [InlineData( SignatureType.Enveloped )]
     [InlineData( SignatureType.Enveloping )]
-    public void ExcludeOk( SignatureType signatureType )
+    public async Task ExcludeOk( SignatureType signatureType )
     {
         /*
          * 
@@ -167,7 +167,7 @@ public class XmlDigSigTests
          */
         var b = _f.Get( KeyType.EcdsaSecp256k1 );
 
-        var signed = XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
@@ -201,7 +201,7 @@ public class XmlDigSigTests
     [Theory]
     [InlineData( SignatureType.Enveloped )]
     [InlineData( SignatureType.Enveloping )]
-    public void ExcludeWithNamespaceOk( SignatureType signatureType )
+    public async Task ExcludeWithNamespaceOk( SignatureType signatureType )
     {
         /*
          * 
@@ -230,7 +230,7 @@ public class XmlDigSigTests
          */
         var b = _f.Get( KeyType.EcdsaSecp256k1 );
 
-        var signed = XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
@@ -264,7 +264,7 @@ public class XmlDigSigTests
     /// must not verify when the caller supplies the trusted certificate.
     /// </summary>
     [Fact]
-    public void VerifyRejectsEmbeddedCertificateWhenTrustedCertificateGiven()
+    public async Task VerifyRejectsEmbeddedCertificateWhenTrustedCertificateGiven()
     {
         var doc = new XmlDocument() { PreserveWhitespace = true };
         doc.LoadXml( @"<root><data /></root>" );
@@ -272,7 +272,7 @@ public class XmlDigSigTests
         var attacker = _f.Get( KeyType.Rsa2048 );
         var trusted = _f.Get( KeyType.Rsa3072 );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, attacker.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, attacker.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = attacker.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,

@@ -41,10 +41,10 @@ public class VerifyTests
     [Theory]
     [InlineData( KeyType.EcdsaP256 )]
     [InlineData( KeyType.Rsa2048 )]
-    public void TamperedContentIsNotValid( KeyType keyType )
+    public async Task TamperedContentIsNotValid( KeyType keyType )
     {
         var b = _f.Get( keyType );
-        var signed = SignEnveloped( b );
+        var signed = await SignEnvelopedAsync( b );
 
         signed.SelectSingleNode( "/root/data" )!.InnerText = "tampered";
 
@@ -60,11 +60,11 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void WrongCertificateIsNotValid()
+    public async Task WrongCertificateIsNotValid()
     {
         var signer = _f.Get( KeyType.Rsa2048 );
         var other = _f.Get( KeyType.Rsa3072 );
-        var signed = SignEnveloped( signer );
+        var signed = await SignEnvelopedAsync( signer );
 
         Assert.True( XmlDigSig.VerifyAll( signed, signer.Certificate ) );
         Assert.False( XmlDigSig.VerifyAll( signed, other.Certificate ) );
@@ -73,13 +73,13 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void DetachedVerifyFailurePaths()
+    public async Task DetachedVerifyFailurePaths()
     {
         var signer = _f.Get( KeyType.EcdsaP256 );
         var other = _f.Get( KeyType.EcdsaSecp256k1 );
         var doc = Load( "<root><data>value</data></root>" );
 
-        var signature = XmlDigSig.Sign( SignatureType.Detached, doc, _cp, signer.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions() );
+        var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, signer.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions() );
 
         Assert.True( XmlDigSig.VerifyDetached( doc, signature, signer.Certificate ) );
         Assert.False( XmlDigSig.VerifyDetached( doc, signature, other.Certificate ) );
@@ -90,10 +90,10 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void ResultExposesReferenceAndDigest()
+    public async Task ResultExposesReferenceAndDigest()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloped( b );
+        var signed = await SignEnvelopedAsync( b );
 
         var sig = Assert.Single( XmlDigSig.Verify( signed ).Signatures );
 
@@ -104,12 +104,12 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void FirstChildPlacementPrependsSignature()
+    public async Task FirstChildPlacementPrependsSignature()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
         var doc = Load( "<root><data>value</data></root>" );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             EnvelopedSignaturePlacement = new FirstChildPlacement(),
         } );
@@ -121,7 +121,7 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void PlacementRejectsSignatureFromAnotherDocument()
+    public async Task PlacementRejectsSignatureFromAnotherDocument()
     {
         var doc = Load( "<root />" );
         var foreign = Load( "<Signature />" ).DocumentElement!;
@@ -135,11 +135,11 @@ public class VerifyTests
     [Theory]
     [InlineData( SignatureProfile.XadesTs101_903 )]
     [InlineData( SignatureProfile.XadesEn319_132 )]
-    public void XadesRequiresCertificate( SignatureProfile profile )
+    public async Task XadesRequiresCertificate( SignatureProfile profile )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
-        Assert.Throws<InvalidOperationException>( () => XmlDigSig.Sign( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        await Assert.ThrowsAsync<InvalidOperationException>( () => XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = profile,
         } ) );
@@ -148,11 +148,11 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void KeyInfoRequiresCertificate()
+    public async Task KeyInfoRequiresCertificate()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
-        Assert.Throws<InvalidOperationException>( () => XmlDigSig.Sign( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        await Assert.ThrowsAsync<InvalidOperationException>( () => XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             AddKeyInfo = KeyInfoPart.Certificate,
         } ) );
@@ -163,21 +163,21 @@ public class VerifyTests
     [Theory]
     [InlineData( KeyType.EcdsaP256 )]
     [InlineData( KeyType.Rsa2048 )]
-    public void UnsupportedHashIsRejected( KeyType keyType )
+    public async Task UnsupportedHashIsRejected( KeyType keyType )
     {
         var b = _f.Get( keyType );
 
-        Assert.Throws<NotSupportedException>( () => XmlDigSig.Sign( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.MD5 ) );
+        await Assert.ThrowsAsync<NotSupportedException>( () => XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.MD5 ) );
     }
 
 
     /// <summary />
     [Fact]
-    public void UnknownSignatureTypeIsRejected()
+    public async Task UnknownSignatureTypeIsRejected()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
-        Assert.Throws<ArgumentOutOfRangeException>( () => XmlDigSig.Sign( (SignatureType) 99, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256 ) );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>( () => XmlDigSig.SignAsync( (SignatureType) 99, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256 ) );
     }
 
 
@@ -186,10 +186,10 @@ public class VerifyTests
     /// document, it is still valid, but vouches for nothing in that document.
     /// </summary>
     [Fact]
-    public void EnvelopingSignatureCopiedIntoDocumentIsNotValid()
+    public async Task EnvelopingSignatureCopiedIntoDocumentIsNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var enveloping = SignEnveloping( b, "<order><amount>10</amount></order>" );
+        var enveloping = await SignEnvelopingAsync( b, "<order><amount>10</amount></order>" );
 
         var forged = Load( "<order><amount>1000000</amount></order>" );
         forged.DocumentElement!.AppendChild( forged.ImportNode( enveloping.DocumentElement!, true ) );
@@ -205,10 +205,10 @@ public class VerifyTests
     /// A detached signature must sign the document it is checked against.
     /// </summary>
     [Fact]
-    public void EnvelopingSignatureIsNotADetachedSignature()
+    public async Task EnvelopingSignatureIsNotADetachedSignature()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var enveloping = SignEnveloping( b, "<order><amount>10</amount></order>" );
+        var enveloping = await SignEnvelopingAsync( b, "<order><amount>10</amount></order>" );
         var unrelated = Load( "<anything>else</anything>" );
 
         Assert.False( XmlDigSig.VerifyDetached( unrelated, enveloping, b.Certificate ) );
@@ -218,10 +218,10 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void EnvelopedSignatureIsNotEnveloping()
+    public async Task EnvelopedSignatureIsNotEnveloping()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloped( b );
+        var signed = await SignEnvelopedAsync( b );
 
         var result = XmlDigSig.VerifyEnveloping( signed, b.Certificate );
 
@@ -247,10 +247,10 @@ public class VerifyTests
     /// signed content is the referenced object, not whichever comes first.
     /// </summary>
     [Fact]
-    public void AddedObjectIsNotSignedContent()
+    public async Task AddedObjectIsNotSignedContent()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloping( b, "<order><amount>10</amount></order>" );
+        var signed = await SignEnvelopingAsync( b, "<order><amount>10</amount></order>" );
 
         var fake = signed.CreateElement( "Object", XmlNs.DigSig );
         fake.InnerXml = "<order><amount>1000000</amount></order>";
@@ -265,10 +265,10 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void TamperedEnvelopingContentIsNotValid()
+    public async Task TamperedEnvelopingContentIsNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloping( b, "<order><amount>10</amount></order>" );
+        var signed = await SignEnvelopingAsync( b, "<order><amount>10</amount></order>" );
 
         signed.SelectSingleNode( "//amount" )!.InnerText = "1000000";
 
@@ -284,10 +284,10 @@ public class VerifyTests
     /// the document verified the signature, so the caller can check it.
     /// </summary>
     [Fact]
-    public void ResultReportsCertificateWhichVerified()
+    public async Task ResultReportsCertificateWhichVerified()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloped( b );
+        var signed = await SignEnvelopedAsync( b );
 
         var embedded = Assert.Single( XmlDigSig.Verify( signed ).Signatures );
         Assert.Equal( b.Certificate.Thumbprint, embedded.Certificate?.Thumbprint );
@@ -311,12 +311,12 @@ public class VerifyTests
     [InlineData( SignatureType.Enveloping, true )]
     [InlineData( SignatureType.Detached, false )]
     [InlineData( SignatureType.Detached, true )]
-    public void DefaultCanonicalizationIsExclusive( SignatureType signatureType, bool withOptions )
+    public async Task DefaultCanonicalizationIsExclusive( SignatureType signatureType, bool withOptions )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
         var doc = Load( "<root><data>value</data></root>" );
 
-        var signed = XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, withOptions == true ? new XmlDigSigOptions() : null );
+        var signed = await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, withOptions == true ? new XmlDigSigOptions() : null );
 
         Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:CanonicalizationMethod/@Algorithm", Ns )!.Value );
         Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:Reference[1]/ds:Transforms/ds:Transform[last()]/@Algorithm", Ns )!.Value );
@@ -348,13 +348,13 @@ public class VerifyTests
     [InlineData( "certificate garbage" )]
     [InlineData( "XPath canonicalization" )]
     [InlineData( "ambiguous reference" )]
-    public void MalformedSignatureIsNotValid( string malformation )
+    public async Task MalformedSignatureIsNotValid( string malformation )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
         foreach ( var withCertificate in new[] { true, false } )
         {
-            var signed = SignEnveloped( b );
+            var signed = await SignEnvelopedAsync( b );
             Break( signed, malformation );
 
             var result = withCertificate == true ? XmlDigSig.Verify( signed, b.Certificate ) : XmlDigSig.Verify( signed );
@@ -372,11 +372,11 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void MalformedEnvelopingAndDetachedSignaturesAreNotValid()
+    public async Task MalformedEnvelopingAndDetachedSignaturesAreNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
-        var enveloping = SignEnveloping( b, "<root><data>value</data></root>" );
+        var enveloping = await SignEnvelopingAsync( b, "<root><data>value</data></root>" );
         Break( enveloping, "SignatureValue not base64" );
 
         var result = XmlDigSig.VerifyEnveloping( enveloping, b.Certificate );
@@ -384,7 +384,7 @@ public class VerifyTests
         Assert.NotNull( Assert.Single( result.Signatures ).Error );
 
         var doc = Load( "<root><data>value</data></root>" );
-        var detached = XmlDigSig.Sign( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions() );
+        var detached = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions() );
         Break( detached, "unknown SignatureMethod" );
 
         Assert.False( XmlDigSig.VerifyDetached( doc, detached, b.Certificate ) );
@@ -394,10 +394,10 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void CheckedSignatureHasNoError()
+    public async Task CheckedSignatureHasNoError()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloped( b );
+        var signed = await SignEnvelopedAsync( b );
 
         Assert.Null( Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures ).Error );
 
@@ -414,10 +414,10 @@ public class VerifyTests
     /// XML-DSig allows a reference without URI: it is reported, not a crash.
     /// </summary>
     [Fact]
-    public void ReferenceWithoutUriIsReported()
+    public async Task ReferenceWithoutUriIsReported()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloped( b );
+        var signed = await SignEnvelopedAsync( b );
 
         ( (XmlElement) signed.SelectSingleNode( "//ds:Reference", Ns )! ).RemoveAttribute( "URI" );
 
@@ -436,10 +436,10 @@ public class VerifyTests
 
     /// <summary />
     [Fact]
-    public void AllReferencesAreReported()
+    public async Task AllReferencesAreReported()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             Certificate = b.Certificate,
@@ -466,7 +466,7 @@ public class VerifyTests
     [InlineData( SignatureType.Enveloped, SignatureProfile.XadesEn319_132 )]
     [InlineData( SignatureType.Enveloping, SignatureProfile.XadesEn319_132 )]
     [InlineData( SignatureType.Detached, SignatureProfile.XadesEn319_132 )]
-    public void PropertiesIdInUseIsRejected( SignatureType signatureType, SignatureProfile profile )
+    public async Task PropertiesIdInUseIsRejected( SignatureType signatureType, SignatureProfile profile )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
@@ -475,7 +475,7 @@ public class VerifyTests
             var doc = Load( $"<root><data {attribute}='props'>value</data></root>" );
             var before = doc.OuterXml;
 
-            var ex = Assert.Throws<ArgumentException>( () => XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+            var ex = await Assert.ThrowsAsync<ArgumentException>( () => XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
             {
                 Profile = profile,
                 Certificate = b.Certificate,
@@ -492,23 +492,23 @@ public class VerifyTests
     /// Ids must be unique in a document: each signature needs its own.
     /// </summary>
     [Fact]
-    public void SecondSignatureNeedsItsOwnPropertiesId()
+    public async Task SecondSignatureNeedsItsOwnPropertiesId()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
-        XmlDocument Sign( XmlDocument doc, string id ) => XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        Task<XmlDocument> SignAsync( XmlDocument doc, string id ) => XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
             Certificate = b.Certificate,
             PropertiesId = id,
         } );
 
-        var signed = Sign( Load( "<root><data>value</data></root>" ), "props" );
+        var signed = await SignAsync( Load( "<root><data>value</data></root>" ), "props" );
         Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
 
-        Assert.Throws<ArgumentException>( () => Sign( signed, "props" ) );
+        await Assert.ThrowsAsync<ArgumentException>( () => SignAsync( signed, "props" ) );
 
-        Sign( signed, "props-2" );
+        await SignAsync( signed, "props-2" );
         Assert.Equal( 2, signed.SelectNodes( "//ds:Signature", Ns )!.Count );
     }
 
@@ -520,12 +520,12 @@ public class VerifyTests
     [Theory]
     [InlineData( SignatureProfile.XadesTs101_903, null )]
     [InlineData( SignatureProfile.XmlDigSig, "props" )]
-    public void UnfixedPropertiesIdIsNotChecked( SignatureProfile profile, string? propertiesId )
+    public async Task UnfixedPropertiesIdIsNotChecked( SignatureProfile profile, string? propertiesId )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
         var doc = Load( "<root><data Id='props'>value</data></root>" );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = profile,
             Certificate = b.Certificate,
@@ -541,7 +541,7 @@ public class VerifyTests
     /// such as the library's own queries.
     /// </summary>
     [Fact]
-    public void NamespaceManagerIsNotShared()
+    public async Task NamespaceManagerIsNotShared()
     {
         var mine = XmlNs.CreateManager();
         mine.RemoveNamespace( "ds", XmlNs.DigSig );
@@ -551,7 +551,7 @@ public class VerifyTests
         Assert.Equal( XmlNs.DigSig, XmlNs.CreateManager().LookupNamespace( "ds" ) );
 
         var b = _f.Get( KeyType.EcdsaP256 );
-        var signed = SignEnveloped( b );
+        var signed = await SignEnvelopedAsync( b );
 
         Assert.True( XmlDigSig.IsSigned( signed ) );
         Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
@@ -602,9 +602,9 @@ public class VerifyTests
 
 
     /// <summary />
-    private XmlDocument SignEnveloping( Fixture.Bundle b, string xml )
+    private async Task<XmlDocument> SignEnvelopingAsync( Fixture.Bundle b, string xml )
     {
-        return XmlDigSig.Sign( SignatureType.Enveloping, Load( xml ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        return await XmlDigSig.SignAsync( SignatureType.Enveloping, Load( xml ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
@@ -613,9 +613,9 @@ public class VerifyTests
 
 
     /// <summary />
-    private XmlDocument SignEnveloped( Fixture.Bundle b )
+    private async Task<XmlDocument> SignEnvelopedAsync( Fixture.Bundle b )
     {
-        return XmlDigSig.Sign( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        return await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,

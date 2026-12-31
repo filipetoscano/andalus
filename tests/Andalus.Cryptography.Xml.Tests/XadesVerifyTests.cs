@@ -36,10 +36,10 @@ public class XadesVerifyTests
     [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Enveloped )]
     [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Enveloping )]
     [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Detached )]
-    public void SigningCertificateIsValid( SignatureProfile profile, SignatureType signatureType )
+    public async Task SigningCertificateIsValid( SignatureProfile profile, SignatureType signatureType )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var (doc, signed) = Sign( b, b.Certificate, profile, signatureType );
+        var (doc, signed) = await SignAsync( b, b.Certificate, profile, signatureType );
 
         foreach ( var certificate in new[] { b.Certificate, null } )
         {
@@ -71,7 +71,7 @@ public class XadesVerifyTests
     {
         var b = _f.Get( KeyType.EcdsaP256 );
         var other = await OtherCertificateAsync( b );
-        var (doc, signed) = Sign( b, b.Certificate, profile, signatureType );
+        var (doc, signed) = await SignAsync( b, b.Certificate, profile, signatureType );
 
         var (isValid, result) = Verify( doc, signed, signatureType, other );
 
@@ -96,7 +96,7 @@ public class XadesVerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
         var other = await OtherCertificateAsync( b );
 
-        var (_, xades) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
+        var (_, xades) = await SignAsync( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
         SubstituteKeyInfo( xades, other );
 
         var result = Assert.Single( XmlDigSig.Verify( xades ).Signatures );
@@ -104,7 +104,7 @@ public class XadesVerifyTests
         Assert.Contains( "does not identify the certificate", result.Error );
 
         // Without XAdES, nothing binds the certificate to the signature
-        var (_, plain) = Sign( b, b.Certificate, SignatureProfile.XmlDigSig, SignatureType.Enveloped );
+        var (_, plain) = await SignAsync( b, b.Certificate, SignatureProfile.XmlDigSig, SignatureType.Enveloped );
         SubstituteKeyInfo( plain, other );
 
         var plainResult = Assert.Single( XmlDigSig.Verify( plain ).Signatures );
@@ -119,7 +119,7 @@ public class XadesVerifyTests
     {
         var b = _f.Get( KeyType.EcdsaP256 );
         var other = await OtherCertificateAsync( b );
-        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XmlDigSig, SignatureType.Enveloped );
+        var (_, signed) = await SignAsync( b, b.Certificate, SignatureProfile.XmlDigSig, SignatureType.Enveloped );
 
         Assert.True( XmlDigSig.Verify( signed, other ).IsValid );
     }
@@ -127,10 +127,10 @@ public class XadesVerifyTests
 
     /// <summary />
     [Fact]
-    public void StrippedPropertiesAreNotValid()
+    public async Task StrippedPropertiesAreNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
+        var (_, signed) = await SignAsync( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
         var obj = signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", Ns )!;
         obj.ParentNode!.RemoveChild( obj );
@@ -144,10 +144,10 @@ public class XadesVerifyTests
     /// Target is outside xades:SignedProperties: it is not signed, so it is checked.
     /// </summary>
     [Fact]
-    public void PropertiesOfOtherSignatureAreNotValid()
+    public async Task PropertiesOfOtherSignatureAreNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
+        var (_, signed) = await SignAsync( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
         ( (XmlElement) signed.SelectSingleNode( "//x132:QualifyingProperties", Ns )! ).SetAttribute( "Target", "#other" );
 
@@ -159,10 +159,10 @@ public class XadesVerifyTests
 
     /// <summary />
     [Fact]
-    public void SecondQualifyingPropertiesIsNotValid()
+    public async Task SecondQualifyingPropertiesIsNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
+        var (_, signed) = await SignAsync( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
         // Enveloped: the whole ds:Signature is outside what the signature signs
         var obj = (XmlElement) signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", Ns )!;
@@ -279,7 +279,7 @@ public class XadesVerifyTests
     /// can be checked only against one the caller supplies.
     /// </summary>
     [Fact]
-    public void KeyValueOnlyNeedsCertificate()
+    public async Task KeyValueOnlyNeedsCertificate()
     {
         var c = Crafted.Value;
         var signed = SignCrafted( c.Certificate, keyInfoCertificate: false );
@@ -293,11 +293,11 @@ public class XadesVerifyTests
 
 
     /// <summary />
-    private (XmlDocument Document, XmlDocument Signed) Sign( Fixture.Bundle b, X509Certificate2 certificate, SignatureProfile profile, SignatureType signatureType )
+    private async Task<(XmlDocument Document, XmlDocument Signed)> SignAsync( Fixture.Bundle b, X509Certificate2 certificate, SignatureProfile profile, SignatureType signatureType )
     {
         var doc = Load( "<root><data>value</data></root>" );
 
-        var signed = XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = profile,
             Certificate = certificate,

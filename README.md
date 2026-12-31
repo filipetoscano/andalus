@@ -51,7 +51,7 @@ var isValid = await provider.VerifyHashAsync( key, hash, signature, HashAlgorith
 Signing an XML document with the same key:
 
 ```csharp
-var signed = XmlDigSig.Sign( SignatureType.Enveloped, document, provider, key, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, document, provider, key, HashAlgorithmName.SHA256, new XmlDigSigOptions()
 {
     Certificate = certificate,
     AddKeyInfo = KeyInfoPart.Certificate,

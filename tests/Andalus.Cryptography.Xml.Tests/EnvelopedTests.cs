@@ -30,7 +30,7 @@ public class EnvelopedTests
     [InlineData( KeyType.Rsa2048, "SHA256" )]
     [InlineData( KeyType.Rsa3072, "SHA384" )]
     [InlineData( KeyType.Rsa4096, "SHA512" )]
-    public void Ok( KeyType keyType, string hashAlgorithm )
+    public async Task Ok( KeyType keyType, string hashAlgorithm )
     {
         var han = new HashAlgorithmName( hashAlgorithm );
 
@@ -49,7 +49,7 @@ public class EnvelopedTests
          */
         var b = _f.Get( keyType );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, han, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, han, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -74,7 +74,7 @@ public class EnvelopedTests
     [InlineData( KeyType.Rsa2048, "SHA256" )]
     [InlineData( KeyType.Rsa3072, "SHA384" )]
     [InlineData( KeyType.Rsa4096, "SHA512" )]
-    public void WithoutCertificate( KeyType keyType, string hashAlgorithm )
+    public async Task WithoutCertificate( KeyType keyType, string hashAlgorithm )
     {
         var han = new HashAlgorithmName( hashAlgorithm );
 
@@ -93,7 +93,7 @@ public class EnvelopedTests
          */
         var b = _f.Get( keyType );
 
-        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, han, new XmlDigSigOptions()
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, han, new XmlDigSigOptions()
         {
         } );
 
@@ -111,7 +111,7 @@ public class EnvelopedTests
     [Theory]
     [InlineData( KeyType.EcdsaSecp256k1, KeyType.EcdsaP256 )]
     [InlineData( KeyType.Rsa2048, KeyType.EcdsaP256 )]
-    public void DoubleSignature( KeyType key1, KeyType key2 )
+    public async Task DoubleSignature( KeyType key1, KeyType key2 )
     {
         var exclude = new XPathExclusion()
         {
@@ -142,7 +142,7 @@ public class EnvelopedTests
         var b1 = _f.Get( key1 );
         var b2 = _f.Get( key2 );
 
-        var first = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var first = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             EnvelopedSignaturePlacement = new LastChildPlacement(),
             Certificate = b1.Certificate,
@@ -150,7 +150,7 @@ public class EnvelopedTests
             ReferenceTransforms = [ exclude.ToTransform() ],
         } );
 
-        var second = XmlDigSig.Sign( SignatureType.Enveloped, first, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var second = await XmlDigSig.SignAsync( SignatureType.Enveloped, first, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             EnvelopedSignaturePlacement = new LastChildPlacement(),
             Certificate = b2.Certificate,

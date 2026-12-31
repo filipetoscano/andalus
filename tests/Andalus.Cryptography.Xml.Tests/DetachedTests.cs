@@ -29,7 +29,7 @@ public class DetachedTests
     [InlineData( KeyType.Rsa2048 )]
     [InlineData( KeyType.Rsa3072 )]
     [InlineData( KeyType.Rsa4096 )]
-    public void Ok( KeyType keyType )
+    public async Task Ok( KeyType keyType )
     {
         var doc = new XmlDocument() { PreserveWhitespace = true };
         doc.LoadXml( @"<root>
@@ -46,7 +46,7 @@ public class DetachedTests
          */
         var b = _f.Get( keyType );
 
-        var signature = XmlDigSig.Sign( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -70,7 +70,7 @@ public class DetachedTests
     [InlineData( KeyType.Rsa2048 )]
     [InlineData( KeyType.Rsa3072 )]
     [InlineData( KeyType.Rsa4096 )]
-    public void InvalidWhenChanged( KeyType keyType )
+    public async Task InvalidWhenChanged( KeyType keyType )
     {
         var doc = new XmlDocument() { PreserveWhitespace = true };
         doc.LoadXml( @"<root>
@@ -87,7 +87,7 @@ public class DetachedTests
          */
         var b = _f.Get( keyType );
 
-        var signature = XmlDigSig.Sign( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -121,7 +121,7 @@ public class DetachedTests
     [InlineData( KeyType.Rsa2048 )]
     [InlineData( KeyType.Rsa3072 )]
     [InlineData( KeyType.Rsa4096 )]
-    public void WithoutCertificate( KeyType keyType )
+    public async Task WithoutCertificate( KeyType keyType )
     {
         var doc = new XmlDocument() { PreserveWhitespace = true };
         doc.LoadXml( @"<root>
@@ -138,7 +138,7 @@ public class DetachedTests
          */
         var b = _f.Get( keyType );
 
-        var signature = XmlDigSig.Sign( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
         } );
 
