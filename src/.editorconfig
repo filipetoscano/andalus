@@ -1,0 +1,5 @@
+# Library code: an await must not resume on the caller's synchronization context,
+# which deadlocks callers that block on it (UI, legacy ASP.NET). Not for tests:
+# xUnit1030 forbids ConfigureAwait( false ) there.
+[*.cs]
+dotnet_diagnostic.CA2007.severity = warning

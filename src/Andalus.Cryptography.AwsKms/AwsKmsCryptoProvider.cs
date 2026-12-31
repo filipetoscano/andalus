@@ -39,7 +39,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
                 .ToList(),
         };
 
-        var response = await _kms.CreateKeyAsync( request, cancellationToken );
+        var response = await _kms.CreateKeyAsync( request, cancellationToken ).ConfigureAwait( false );
 
 
         // Create an alias so the key can be referenced by name
@@ -47,7 +47,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
         {
             AliasName = $"alias/{options.KeyName}",
             TargetKeyId = response.KeyMetadata.KeyId,
-        }, cancellationToken );
+        }, cancellationToken ).ConfigureAwait( false );
 
         return new KeyReference
         {
@@ -63,7 +63,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
         var response = await _kms.GetPublicKeyAsync( new GetPublicKeyRequest
         {
             KeyId = key.KeyId,
-        }, cancellationToken );
+        }, cancellationToken ).ConfigureAwait( false );
 
         return response.PublicKey.ToArray();
     }
@@ -94,7 +94,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
             Tags = options.Tags
                 .Select( kv => new Tag { TagKey = kv.Key, TagValue = kv.Value } )
                 .ToList(),
-        }, cancellationToken );
+        }, cancellationToken ).ConfigureAwait( false );
 
         var keyId = createResponse.KeyMetadata.KeyId;
         var keyArn = createResponse.KeyMetadata.Arn;
@@ -105,7 +105,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
             {
                 AliasName = $"alias/{options.KeyName}",
                 TargetKeyId = keyId,
-            }, cancellationToken );
+            }, cancellationToken ).ConfigureAwait( false );
 
 
             /*
@@ -123,7 +123,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
                 KeyId = keyId,
                 WrappingAlgorithm = wrappingAlgorithm,
                 WrappingKeySpec = WrappingKeySpec.RSA_4096,
-            }, cancellationToken );
+            }, cancellationToken ).ConfigureAwait( false );
 
             var wrappingPublicKeyDer = paramsResponse.PublicKey.ToArray();
             var importToken = paramsResponse.ImportToken.ToArray();
@@ -153,7 +153,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
                 ImportToken = new MemoryStream( importToken ),
                 EncryptedKeyMaterial = new MemoryStream( wrappedKey ),
                 ExpirationModel = ExpirationModelType.KEY_MATERIAL_DOES_NOT_EXPIRE,
-            }, cancellationToken );
+            }, cancellationToken ).ConfigureAwait( false );
 
             return new KeyReference()
             {
@@ -170,7 +170,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
                 {
                     KeyId = keyId,
                     PendingWindowInDays = 7,
-                }, CancellationToken.None );
+                }, CancellationToken.None ).ConfigureAwait( false );
             }
             catch
             {
@@ -266,7 +266,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
 
         try
         {
-            var response = await _kms.ScheduleKeyDeletionAsync( request, cancellationToken );
+            var response = await _kms.ScheduleKeyDeletionAsync( request, cancellationToken ).ConfigureAwait( false );
 
             // TODO: Use response.DeletionDate
             return new RemoveResult();
@@ -300,7 +300,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
             SigningAlgorithm = algorithm,
         };
 
-        var response = await _kms.SignAsync( request, cancellationToken );
+        var response = await _kms.SignAsync( request, cancellationToken ).ConfigureAwait( false );
 
         return new SignResult
         {
@@ -329,7 +329,7 @@ public class AwsKmsCryptoProvider : ICryptoProvider
             Signature = new MemoryStream( signature.ToArray() ),
         };
 
-        var response = await _kms.VerifyAsync( request, cancellationToken );
+        var response = await _kms.VerifyAsync( request, cancellationToken ).ConfigureAwait( false );
 
         return response.SignatureValid ?? false;
     }

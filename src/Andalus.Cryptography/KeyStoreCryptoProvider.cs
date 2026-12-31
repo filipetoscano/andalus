@@ -27,7 +27,7 @@ public class KeyStoreCryptoProvider : ICryptoProvider
     /// <inheritdoc />
     public async Task<byte[]> GetPublicKeyAsync( KeyReference key, CancellationToken cancellationToken = default )
     {
-        var rec = await _store.RetrieveAsync( key.KeyId, cancellationToken );
+        var rec = await _store.RetrieveAsync( key.KeyId, cancellationToken ).ConfigureAwait( false );
 
         var field = PemEncoding.Find( rec.PublicKeyPem );
 
@@ -59,7 +59,7 @@ public class KeyStoreCryptoProvider : ICryptoProvider
             Tags = options.Tags,
         };
 
-        await _store.CreateAsync( rec, cancellationToken );
+        await _store.CreateAsync( rec, cancellationToken ).ConfigureAwait( false );
 
         return new KeyReference()
         {
@@ -86,7 +86,7 @@ public class KeyStoreCryptoProvider : ICryptoProvider
         CancellationToken cancellationToken = default )
     {
         var family = key.KeyType.Family();
-        var rec = await _store.RetrieveAsync( key.KeyId, cancellationToken );
+        var rec = await _store.RetrieveAsync( key.KeyId, cancellationToken ).ConfigureAwait( false );
 
         byte[] signature;
 
@@ -127,7 +127,7 @@ public class KeyStoreCryptoProvider : ICryptoProvider
         CancellationToken cancellationToken = default )
     {
         var family = key.KeyType.Family();
-        var rec = await _store.RetrieveAsync( key.KeyId, cancellationToken );
+        var rec = await _store.RetrieveAsync( key.KeyId, cancellationToken ).ConfigureAwait( false );
 
         if ( family == KeyFamily.Rsa )
         {

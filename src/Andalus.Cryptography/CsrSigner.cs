@@ -26,11 +26,11 @@ public class CsrSigner
         CancellationToken cancellationToken = default )
     {
         var subject = BuildSubject( data );
-        var han = await provider.ResolveHashAlgorithmAsync( key, hashAlgorithm, cancellationToken );
+        var han = await provider.ResolveHashAlgorithmAsync( key, hashAlgorithm, cancellationToken ).ConfigureAwait( false );
         var signatureAlgorithm = CertificateUtils.MapSignatureAlgorithm( key.KeyType, han );
 
         // Retrieve the public key from the HSM
-        var publicKeyBytes = await provider.GetPublicKeyAsync( key, cancellationToken );
+        var publicKeyBytes = await provider.GetPublicKeyAsync( key, cancellationToken ).ConfigureAwait( false );
         var publicKeyInfo = SubjectPublicKeyInfo.GetInstance( publicKeyBytes );
 
         // Build the TBS (to-be-signed) CertificationRequestInfo
@@ -44,7 +44,7 @@ public class CsrSigner
         var hash = HashUtils.HashData( han, tbsBytes );
 
         // Sign via the HSM (abstraction always returns DER signature)
-        var signResult = await provider.SignHashAsync( key, hash, han, cancellationToken );
+        var signResult = await provider.SignHashAsync( key, hash, han, cancellationToken ).ConfigureAwait( false );
 
         // Assemble the final PKCS#10 structure
         var csrSequence = new DerSequence(

@@ -33,8 +33,8 @@ public class KeyVaultCryptoProvider : ICryptoProvider
         CheckHashAlgorithm( options.KeyType, options.ResolveHashAlgorithm() );
 
         KeyVaultKey key = options.KeyType.Family() == KeyFamily.Ecdsa
-            ? await CreateEcKeyAsync( options, MapCurve( options.KeyType ), cancellationToken )
-            : await CreateRsaKeyAsync( options, MapKeySize( options.KeyType ), cancellationToken );
+            ? await CreateEcKeyAsync( options, MapCurve( options.KeyType ), cancellationToken ).ConfigureAwait( false )
+            : await CreateRsaKeyAsync( options, MapKeySize( options.KeyType ), cancellationToken ).ConfigureAwait( false );
 
         return new KeyReference()
         {
@@ -50,7 +50,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
         var family = key.KeyType.Family();
         var kid = new KeyVaultKeyIdentifier( new Uri( key.KeyId ) );
 
-        var kv = await _kc.GetKeyAsync( kid.Name, kid.Version, cancellationToken );
+        var kv = await _kc.GetKeyAsync( kid.Name, kid.Version, cancellationToken ).ConfigureAwait( false );
 
         if ( family == KeyFamily.Ecdsa )
         {
@@ -111,7 +111,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
         importOptions.Properties.Exportable = options.Exportable;
         ApplyMetadata( importOptions.Properties.Tags, options.Tags );
 
-        var key = await _kc.ImportKeyAsync( importOptions, cancellationToken );
+        var key = await _kc.ImportKeyAsync( importOptions, cancellationToken ).ConfigureAwait( false );
 
         return new KeyReference()
         {
@@ -126,7 +126,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
     {
         var kid = new KeyVaultKeyIdentifier( new Uri( key.KeyId ) );
 
-        var op = await _kc.StartDeleteKeyAsync( kid.Name, cancellationToken );
+        var op = await _kc.StartDeleteKeyAsync( kid.Name, cancellationToken ).ConfigureAwait( false );
 
         return new RemoveResult()
         {
@@ -155,7 +155,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
          */
         var kid = new KeyVaultKeyIdentifier( new Uri( key.KeyId ) );
         var client = _kc.GetCryptographyClient( kid.Name, kid.Version );
-        var result = await client.SignAsync( sigAlgo, bytes, cancellationToken );
+        var result = await client.SignAsync( sigAlgo, bytes, cancellationToken ).ConfigureAwait( false );
 
 
         /*
@@ -210,7 +210,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
          */
         var kid = new KeyVaultKeyIdentifier( new Uri( key.KeyId ) );
         var client = _kc.GetCryptographyClient( kid.Name, kid.Version );
-        var result = await client.VerifyAsync( sigAlgo, hashBytes, signBytes, cancellationToken );
+        var result = await client.VerifyAsync( sigAlgo, hashBytes, signBytes, cancellationToken ).ConfigureAwait( false );
 
         return result.IsValid;
     }
@@ -291,7 +291,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
 
         ApplyMetadata( ecOptions.Tags, options.Tags );
 
-        return await _kc.CreateEcKeyAsync( ecOptions, cancellationToken );
+        return await _kc.CreateEcKeyAsync( ecOptions, cancellationToken ).ConfigureAwait( false );
     }
 
 
@@ -311,7 +311,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
 
         ApplyMetadata( rsaOptions.Tags, options.Tags );
 
-        return await _kc.CreateRsaKeyAsync( rsaOptions, cancellationToken );
+        return await _kc.CreateRsaKeyAsync( rsaOptions, cancellationToken ).ConfigureAwait( false );
     }
 
 

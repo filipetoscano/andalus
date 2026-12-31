@@ -88,7 +88,7 @@ public static class Extensions
         HashAlgorithmName? requested = null,
         CancellationToken cancellationToken = default )
     {
-        var required = await provider.GetRequiredHashAlgorithmAsync( key, cancellationToken );
+        var required = await provider.GetRequiredHashAlgorithmAsync( key, cancellationToken ).ConfigureAwait( false );
 
         if ( requested.HasValue == true && string.IsNullOrEmpty( requested.Value.Name ) == false )
         {

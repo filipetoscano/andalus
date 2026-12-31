@@ -27,8 +27,8 @@ public class FilesystemKeyStore : IKeyStore
         var fkey = Path.Combine( dirpath, "private.txt" );
         var fpub = Path.Combine( dirpath, "public.txt" );
 
-        await File.WriteAllTextAsync( fkey, record.PrivateKeyPem );
-        await File.WriteAllTextAsync( fpub, record.PublicKeyPem );
+        await File.WriteAllTextAsync( fkey, record.PrivateKeyPem, cancellationToken ).ConfigureAwait( false );
+        await File.WriteAllTextAsync( fpub, record.PublicKeyPem, cancellationToken ).ConfigureAwait( false );
 
 
         /*
@@ -44,7 +44,7 @@ public class FilesystemKeyStore : IKeyStore
         };
 
         var json = JsonSerializer.Serialize( meta, _jso );
-        await File.WriteAllTextAsync( fmet, json );
+        await File.WriteAllTextAsync( fmet, json, cancellationToken ).ConfigureAwait( false );
     }
 
 
@@ -66,11 +66,11 @@ public class FilesystemKeyStore : IKeyStore
         var fkey = Path.Combine( dirpath, "private.txt" );
         var fpub = Path.Combine( dirpath, "public.txt" );
 
-        var json = await File.ReadAllTextAsync( fmet );
+        var json = await File.ReadAllTextAsync( fmet, cancellationToken ).ConfigureAwait( false );
         var meta = JsonSerializer.Deserialize<KeypairMetadata>( json, _jso )!;
 
-        var privateKey = await File.ReadAllTextAsync( fkey );
-        var publicKey = await File.ReadAllTextAsync( fpub );
+        var privateKey = await File.ReadAllTextAsync( fkey, cancellationToken ).ConfigureAwait( false );
+        var publicKey = await File.ReadAllTextAsync( fpub, cancellationToken ).ConfigureAwait( false );
 
         return new KeypairRecord()
         {

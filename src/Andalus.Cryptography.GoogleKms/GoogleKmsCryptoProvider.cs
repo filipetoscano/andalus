@@ -62,7 +62,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
             _keyRing,
             options.KeyName,
             cryptoKey,
-            cancellationToken.ToCallSettings() );
+            cancellationToken.ToCallSettings() ).ConfigureAwait( false );
 
         // The first version is created automatically
         var versionName = new CryptoKeyVersionName(
@@ -77,10 +77,10 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 
         do
         {
-            version = await _kms.GetCryptoKeyVersionAsync( versionName, cancellationToken.ToCallSettings() );
+            version = await _kms.GetCryptoKeyVersionAsync( versionName, cancellationToken.ToCallSettings() ).ConfigureAwait( false );
 
             if ( version.State == CryptoKeyVersion.Types.CryptoKeyVersionState.PendingGeneration )
-                await Task.Delay( 500, cancellationToken );
+                await Task.Delay( 500, cancellationToken ).ConfigureAwait( false );
         }
         while ( version.State == CryptoKeyVersion.Types.CryptoKeyVersionState.PendingGeneration );
 
@@ -100,7 +100,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
     public async Task<byte[]> GetPublicKeyAsync( KeyReference key, CancellationToken cancellationToken = default )
     {
         var versionName = CryptoKeyVersionName.Parse( key.KeyId );
-        var publicKey = await _kms.GetPublicKeyAsync( versionName, cancellationToken.ToCallSettings() );
+        var publicKey = await _kms.GetPublicKeyAsync( versionName, cancellationToken.ToCallSettings() ).ConfigureAwait( false );
 
         var pemBytes = ConvertPemToBytes( publicKey.Pem );
 
@@ -131,7 +131,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default )
     {
-        var algorithm = await GetAlgorithmAsync( key, cancellationToken );
+        var algorithm = await GetAlgorithmAsync( key, cancellationToken ).ConfigureAwait( false );
         var required = DescribeAlgorithm( algorithm ).HashAlgorithm;
 
         if ( required.HasValue == true && required.Value != hashAlgorithm )
@@ -150,7 +150,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 
         var response = await _kms.AsymmetricSignAsync(
             request,
-            cancellationToken.ToCallSettings() );
+            cancellationToken.ToCallSettings() ).ConfigureAwait( false );
 
         return new SignResult
         {
@@ -174,7 +174,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         // Retrieve the public key from KMS
         var publicKey = await _kms.GetPublicKeyAsync(
             versionName,
-            cancellationToken.ToCallSettings() );
+            cancellationToken.ToCallSettings() ).ConfigureAwait( false );
 
         // Rejects PSS keys and a mismatched key type, and fills the cache
         Remember( key, publicKey.Algorithm );
@@ -216,7 +216,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
         KeyReference key,
         CancellationToken cancellationToken = default )
     {
-        var algorithm = await GetAlgorithmAsync( key, cancellationToken );
+        var algorithm = await GetAlgorithmAsync( key, cancellationToken ).ConfigureAwait( false );
 
         return DescribeAlgorithm( algorithm ).HashAlgorithm;
     }
@@ -241,7 +241,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 
         var publicKey = await _kms.GetPublicKeyAsync(
             CryptoKeyVersionName.Parse( key.KeyId ),
-            cancellationToken.ToCallSettings() );
+            cancellationToken.ToCallSettings() ).ConfigureAwait( false );
 
         return Remember( key, publicKey.Algorithm );
     }
