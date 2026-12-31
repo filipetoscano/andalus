@@ -19,6 +19,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    env:
+      # To upgrade, change both: the SHA-256 is that of the BouncyHsm.zip asset
+      BOUNCYHSM_VERSION: v2.4.0
+      BOUNCYHSM_SHA256: 24317bae53ed3963b0479afb2af1f5f98c58be844232bd07f6a11cffbfca6310
+      # When set, the BouncyHsm tests fail instead of skipping if no server answers
+      BOUNCYHSM_URL: http://localhost:5000/
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,6 +43,34 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
           restore-keys: |
             nuget-${{ runner.os }}-
+
+      - name: Cache BouncyHsm
+        id: cache-bouncyhsm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: bouncy-hsm
+          key: bouncyhsm-${{ env.BOUNCYHSM_VERSION }}-${{ env.BOUNCYHSM_SHA256 }}
+
+      - name: Fetch BouncyHsm
+        if: ${{ steps.cache-bouncyhsm.outputs.cache-hit != 'true' }}
+        run: |
+          zip="$RUNNER_TEMP/BouncyHsm.zip"
+          curl -fsSL --retry 3 -o "$zip" "https://github.com/harrison314/BouncyHsm/releases/download/$BOUNCYHSM_VERSION/BouncyHsm.zip"
+          echo "$BOUNCYHSM_SHA256  $zip" | sha256sum --check
+          unzip -q "$zip" -d bouncy-hsm
+          test -f bouncy-hsm/BouncyHsm.dll
+
+      # In memory, so that no database is written to the cached folder
+      - name: Start BouncyHsm
+        working-directory: bouncy-hsm
+        env:
+          PersistenceStorageType: InMemory
+          ASPNETCORE_URLS: ${{ env.BOUNCYHSM_URL }}
+        run: |
+          log="$RUNNER_TEMP/bouncyhsm.log"
+          nohup dotnet BouncyHsm.dll > "$log" 2>&1 < /dev/null &
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --max-time 5 -o /dev/null "${BOUNCYHSM_URL}health" \
+            || { cat "$log"; exit 1; }
 
       - name: Run ci.sh
         run: ./cicd/ci.sh

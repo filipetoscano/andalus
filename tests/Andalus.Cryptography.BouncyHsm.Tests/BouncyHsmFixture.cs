@@ -14,7 +14,7 @@ namespace Andalus.Cryptography.BouncyHsm.Tests;
 /// at the end. The PKCS#11 library connects to the TCP endpoint at
 /// <c>BOUNCYHSM_PKCS11</c> (default <c>tcp://127.0.0.1:8765</c>), passed
 /// through <see cref="BouncyHsmCryptoProviderOptions.Endpoint" />. When no
-/// server answers, the tests are skipped.
+/// server answers, the tests are skipped, or fail if <c>BOUNCYHSM_URL</c> is set.
 /// </summary>
 public sealed class BouncyHsmFixture : IAsyncLifetime
 {
@@ -58,6 +58,10 @@ public sealed class BouncyHsmFixture : IAsyncLifetime
         }
         catch ( Exception ex ) when ( ex is HttpRequestException or TaskCanceledException )
         {
+            // A server was asked for: skipping would hide that it is down
+            if ( string.IsNullOrEmpty( Environment.GetEnvironmentVariable( "BOUNCYHSM_URL" ) ) == false )
+                throw new InvalidOperationException( $"BOUNCYHSM_URL is set, but BouncyHsm is not answering at {this.Url}.", ex );
+
             // No server: tests skip themselves
             return;
         }
