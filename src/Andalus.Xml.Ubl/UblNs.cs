@@ -32,13 +32,14 @@ public class UblNs
     public const string SignatureBasicUrn = "urn:oasis:names:specification:ubl:schema:xsd:SignatureBasicComponents-2";
 
 
-    /// <summary />
-    public static XmlNamespaceManager NamespaceManager { get => _mgr.Value; }
-
-
-    private static readonly Lazy<XmlNamespaceManager> _mgr = new Lazy<XmlNamespaceManager>( () =>
+    /// <summary>
+    /// A new namespace manager, with the UBL prefixes and those of
+    /// <see cref="XmlNs.CreateManager" />. Each call returns its own instance:
+    /// the caller may add prefixes to it, which no other code sees.
+    /// </summary>
+    public static XmlNamespaceManager CreateManager()
     {
-        var mgr = new XmlNamespaceManager( new NameTable() );
+        var mgr = XmlNs.CreateManager();
         mgr.AddNamespace( "cn", CreditNote );
         mgr.AddNamespace( "iv", Invoice );
 
@@ -50,10 +51,6 @@ public class UblNs
         mgr.AddNamespace( "sac", SignatureAggregateUrn );
         mgr.AddNamespace( "sbc", SignatureBasicUrn );
 
-        mgr.AddNamespace( "ds", XmlNs.DigSig );
-        mgr.AddNamespace( "x132", XmlNs.Xades132 );
-        mgr.AddNamespace( "x141", XmlNs.Xades141 );
-
         return mgr;
-    } );
+    }
 }

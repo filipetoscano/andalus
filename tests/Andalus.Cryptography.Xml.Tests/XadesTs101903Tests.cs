@@ -10,6 +10,7 @@ public class XadesTs101903Tests
 {
     private readonly Fixture _f;
     private readonly ICryptoProvider _cp;
+    private static readonly XmlNamespaceManager Ns = XmlNs.CreateManager();
 
 
     /// <summary />
@@ -138,7 +139,7 @@ public class XadesTs101903Tests
     /// <summary />
     private static void AssertXadesStructure( XmlDocument signedDoc )
     {
-        var sig = signedDoc.SelectSingleNode( "//ds:Signature", XmlNs.Manager ) as XmlElement;
+        var sig = signedDoc.SelectSingleNode( "//ds:Signature", Ns ) as XmlElement;
         Assert.NotNull( sig );
 
         // ds:Signature must have an Id
@@ -146,24 +147,24 @@ public class XadesTs101903Tests
         Assert.False( string.IsNullOrEmpty( sigId ) );
 
         // Two references: one for content, one for xades:SignedProperties
-        var refs = sig.SelectNodes( "ds:SignedInfo/ds:Reference", XmlNs.Manager )!;
+        var refs = sig.SelectNodes( "ds:SignedInfo/ds:Reference", Ns )!;
         Assert.Equal( 2, refs.Count );
 
         var xadesRef = sig.SelectSingleNode(
             "ds:SignedInfo/ds:Reference[@Type='http://uri.etsi.org/01903#SignedProperties']",
-            XmlNs.Manager ) as XmlElement;
+            Ns ) as XmlElement;
         Assert.NotNull( xadesRef );
 
         // QualifyingProperties must be present with correct Target
-        var qp = sig.SelectSingleNode( "//x132:QualifyingProperties", XmlNs.Manager ) as XmlElement;
+        var qp = sig.SelectSingleNode( "//x132:QualifyingProperties", Ns ) as XmlElement;
         Assert.NotNull( qp );
         Assert.Equal( "#" + sigId, qp!.GetAttribute( "Target" ) );
 
         // xades:SignedProperties must contain SigningTime and SigningCertificate
-        var sp = qp.SelectSingleNode( "x132:SignedProperties", XmlNs.Manager );
+        var sp = qp.SelectSingleNode( "x132:SignedProperties", Ns );
         Assert.NotNull( sp );
 
-        Assert.NotNull( sp!.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningTime", XmlNs.Manager ) );
-        Assert.NotNull( sp.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningCertificate", XmlNs.Manager ) );
+        Assert.NotNull( sp!.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningTime", Ns ) );
+        Assert.NotNull( sp.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningCertificate", Ns ) );
     }
 }

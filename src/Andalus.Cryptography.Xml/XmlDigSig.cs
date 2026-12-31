@@ -21,7 +21,7 @@ public class XmlDigSig
     /// <summary />
     public static bool IsSigned( XmlDocument document )
     {
-        return document.SelectSingleNode( " //ds:Signature ", XmlNs.Manager ) != null;
+        return document.SelectSingleNode( " //ds:Signature ", XmlNs.CreateManager() ) != null;
     }
 
 
@@ -55,7 +55,7 @@ public class XmlDigSig
 
         var sigs = new List<VerifySignatureResult>();
 
-        foreach ( XmlElement signatureElement in document.SelectNodes( " //ds:Signature ", XmlNs.Manager )! )
+        foreach ( XmlElement signatureElement in document.SelectNodes( " //ds:Signature ", XmlNs.CreateManager() )! )
             sigs.Add( VerifySignature( document, signatureElement, certificate, enveloping: false ) );
 
         return new VerifyResult()
@@ -606,7 +606,7 @@ public class XmlDigSig
         xadesElement.SetAttribute( "Target", "#" + sigId );
 
         var signedPropsId = xadesElement
-            .SelectSingleNode( "//x132:SignedProperties/@Id", XmlNs.Manager )!.Value;
+            .SelectSingleNode( "//x132:SignedProperties/@Id", XmlNs.CreateManager() )!.Value;
 
         var xadesObject = new DataObject( "xades-object-" + Guid.NewGuid(), "", "", xadesElement );
         signedXml.AddObject( xadesObject );

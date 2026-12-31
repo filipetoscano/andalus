@@ -85,13 +85,14 @@ public class VerifySignatureResult
         get
         {
             var references = new List<VerifyReferenceResult>();
+            var ns = XmlNs.CreateManager();
 
-            foreach ( XmlElement reference in this.SignatureElement.SelectNodes( " ds:SignedInfo/ds:Reference ", XmlNs.Manager )! )
+            foreach ( XmlElement reference in this.SignatureElement.SelectNodes( " ds:SignedInfo/ds:Reference ", ns )! )
             {
                 references.Add( new VerifyReferenceResult()
                 {
                     Uri = reference.GetAttributeNode( "URI" )?.Value,
-                    DigestValue = reference.SelectSingleNode( " ds:DigestValue ", XmlNs.Manager )?.InnerText ?? "",
+                    DigestValue = reference.SelectSingleNode( " ds:DigestValue ", ns )?.InnerText ?? "",
                 } );
             }
 

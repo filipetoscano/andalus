@@ -36,12 +36,13 @@ public class XadesTs101903
          * 
          */
         var elem = (XmlElement) document.ImportNode( _fragment.Value, true );
+        var ns = XmlNs.CreateManager();
 
-        elem.SelectSingleNode( " //x132:SignedProperties/@Id ", XmlNs.Manager )!.Value = id;
-        elem.SelectSingleNode( " //x132:SigningTime ", XmlNs.Manager )!.InnerText = XmlConvert.ToString( DateTime.UtcNow, XmlDateTimeSerializationMode.Utc );
-        elem.SelectSingleNode( " //ds:DigestValue ", XmlNs.Manager )!.InnerText = Convert.ToBase64String( bytes );
-        elem.SelectSingleNode( " //ds:X509IssuerName ", XmlNs.Manager )!.InnerText = certificate.Issuer;
-        elem.SelectSingleNode( " //ds:X509SerialNumber ", XmlNs.Manager )!.InnerText = HexToDecimal( certificate.SerialNumber );
+        elem.SelectSingleNode( " //x132:SignedProperties/@Id ", ns )!.Value = id;
+        elem.SelectSingleNode( " //x132:SigningTime ", ns )!.InnerText = XmlConvert.ToString( DateTime.UtcNow, XmlDateTimeSerializationMode.Utc );
+        elem.SelectSingleNode( " //ds:DigestValue ", ns )!.InnerText = Convert.ToBase64String( bytes );
+        elem.SelectSingleNode( " //ds:X509IssuerName ", ns )!.InnerText = certificate.Issuer;
+        elem.SelectSingleNode( " //ds:X509SerialNumber ", ns )!.InnerText = HexToDecimal( certificate.SerialNumber );
 
         return elem;
     }

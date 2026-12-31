@@ -37,11 +37,12 @@ public class XadesEn319132
          *
          */
         var elem = (XmlElement) document.ImportNode( _fragment.Value, true );
+        var ns = XmlNs.CreateManager();
 
-        elem.SelectSingleNode( " //x132:SignedProperties/@Id ", XmlNs.Manager )!.Value = id;
-        elem.SelectSingleNode( " //x132:SigningTime ", XmlNs.Manager )!.InnerText = XmlConvert.ToString( DateTime.UtcNow, XmlDateTimeSerializationMode.Utc );
-        elem.SelectSingleNode( " //ds:DigestValue ", XmlNs.Manager )!.InnerText = Convert.ToBase64String( digestBytes );
-        elem.SelectSingleNode( " //x132:IssuerSerialV2 ", XmlNs.Manager )!.InnerText = issuerSerialV2;
+        elem.SelectSingleNode( " //x132:SignedProperties/@Id ", ns )!.Value = id;
+        elem.SelectSingleNode( " //x132:SigningTime ", ns )!.InnerText = XmlConvert.ToString( DateTime.UtcNow, XmlDateTimeSerializationMode.Utc );
+        elem.SelectSingleNode( " //ds:DigestValue ", ns )!.InnerText = Convert.ToBase64String( digestBytes );
+        elem.SelectSingleNode( " //x132:IssuerSerialV2 ", ns )!.InnerText = issuerSerialV2;
 
         return elem;
     }

@@ -16,11 +16,12 @@ public class XmlNs
     public const string Xades141 = "http://uri.etsi.org/01903/v1.4.1#";
 
 
-    /// <summary />
-    public static XmlNamespaceManager Manager { get => _mgr.Value; }
-
-
-    private static Lazy<XmlNamespaceManager> _mgr = new Lazy<XmlNamespaceManager>( () =>
+    /// <summary>
+    /// A new namespace manager, with the prefixes <c>ds</c>, <c>x132</c> and
+    /// <c>x141</c>. Each call returns its own instance: the caller may add
+    /// prefixes to it, which no other code sees.
+    /// </summary>
+    public static XmlNamespaceManager CreateManager()
     {
         var mgr = new XmlNamespaceManager( new NameTable() );
         mgr.AddNamespace( "ds", DigSig );
@@ -28,5 +29,5 @@ public class XmlNs
         mgr.AddNamespace( "x141", Xades141 );
 
         return mgr;
-    } );
+    }
 }

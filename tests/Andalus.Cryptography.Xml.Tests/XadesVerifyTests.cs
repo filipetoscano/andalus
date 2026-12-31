@@ -17,6 +17,7 @@ public class XadesVerifyTests
 {
     private readonly Fixture _f;
     private readonly ICryptoProvider _cp;
+    private static readonly XmlNamespaceManager Ns = XmlNs.CreateManager();
 
 
     /// <summary />
@@ -131,7 +132,7 @@ public class XadesVerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
         var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
-        var obj = signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", XmlNs.Manager )!;
+        var obj = signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", Ns )!;
         obj.ParentNode!.RemoveChild( obj );
 
         Assert.False( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
@@ -148,7 +149,7 @@ public class XadesVerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
         var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
-        ( (XmlElement) signed.SelectSingleNode( "//x132:QualifyingProperties", XmlNs.Manager )! ).SetAttribute( "Target", "#other" );
+        ( (XmlElement) signed.SelectSingleNode( "//x132:QualifyingProperties", Ns )! ).SetAttribute( "Target", "#other" );
 
         var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
         Assert.False( result.IsValid );
@@ -164,10 +165,10 @@ public class XadesVerifyTests
         var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
         // Enveloped: the whole ds:Signature is outside what the signature signs
-        var obj = (XmlElement) signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", XmlNs.Manager )!;
+        var obj = (XmlElement) signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", Ns )!;
         var copy = (XmlElement) obj.CloneNode( true );
         copy.RemoveAttribute( "Id" );
-        copy.SelectSingleNode( "x132:QualifyingProperties/x132:SignedProperties/@Id", XmlNs.Manager )!.Value = "copy";
+        copy.SelectSingleNode( "x132:QualifyingProperties/x132:SignedProperties/@Id", Ns )!.Value = "copy";
         obj.ParentNode!.AppendChild( copy );
 
         var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
@@ -346,7 +347,7 @@ public class XadesVerifyTests
     /// <summary />
     private static void SubstituteKeyInfo( XmlDocument signed, X509Certificate2 certificate )
     {
-        signed.SelectSingleNode( "//ds:KeyInfo/ds:X509Data/ds:X509Certificate", XmlNs.Manager )!.InnerText = Convert.ToBase64String( certificate.RawData );
+        signed.SelectSingleNode( "//ds:KeyInfo/ds:X509Data/ds:X509Certificate", Ns )!.InnerText = Convert.ToBase64String( certificate.RawData );
     }
 
 
@@ -385,8 +386,8 @@ public class XadesVerifyTests
 
         if ( signingCertificates != null )
         {
-            var ssp = qualifying.SelectSingleNode( "x132:SignedProperties/x132:SignedSignatureProperties", XmlNs.Manager )!;
-            ssp.RemoveChild( ssp.SelectSingleNode( "x132:SigningCertificate", XmlNs.Manager )! );
+            var ssp = qualifying.SelectSingleNode( "x132:SignedProperties/x132:SignedSignatureProperties", Ns )!;
+            ssp.RemoveChild( ssp.SelectSingleNode( "x132:SigningCertificate", Ns )! );
 
             foreach ( var xml in signingCertificates )
             {
@@ -462,7 +463,7 @@ public class XadesVerifyTests
     private static string IssuerSerialV2( X509Certificate2 certificate )
     {
         var elem = XadesEn319132.BuildXadesObject( new XmlDocument() { PreserveWhitespace = true }, certificate, null );
-        return elem.SelectSingleNode( "//x132:IssuerSerialV2", XmlNs.Manager )!.InnerText;
+        return elem.SelectSingleNode( "//x132:IssuerSerialV2", Ns )!.InnerText;
     }
 
 

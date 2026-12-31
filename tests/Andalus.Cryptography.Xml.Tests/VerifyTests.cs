@@ -14,6 +14,7 @@ public class VerifyTests
 {
     private readonly Fixture _f;
     private readonly ICryptoProvider _cp;
+    private static readonly XmlNamespaceManager Ns = XmlNs.CreateManager();
 
 
     /// <summary />
@@ -253,7 +254,7 @@ public class VerifyTests
 
         var fake = signed.CreateElement( "Object", XmlNs.DigSig );
         fake.InnerXml = "<order><amount>1000000</amount></order>";
-        signed.DocumentElement!.InsertBefore( fake, signed.SelectSingleNode( "/ds:Signature/ds:Object", XmlNs.Manager ) );
+        signed.DocumentElement!.InsertBefore( fake, signed.SelectSingleNode( "/ds:Signature/ds:Object", Ns ) );
 
         var result = XmlDigSig.VerifyEnveloping( signed, b.Certificate );
 
@@ -317,8 +318,8 @@ public class VerifyTests
 
         var signed = XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, withOptions == true ? new XmlDigSigOptions() : null );
 
-        Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:CanonicalizationMethod/@Algorithm", XmlNs.Manager )!.Value );
-        Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:Reference[1]/ds:Transforms/ds:Transform[last()]/@Algorithm", XmlNs.Manager )!.Value );
+        Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:CanonicalizationMethod/@Algorithm", Ns )!.Value );
+        Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:Reference[1]/ds:Transforms/ds:Transform[last()]/@Algorithm", Ns )!.Value );
 
         var isValid = signatureType switch
         {
@@ -418,7 +419,7 @@ public class VerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
         var signed = SignEnveloped( b );
 
-        ( (XmlElement) signed.SelectSingleNode( "//ds:Reference", XmlNs.Manager )! ).RemoveAttribute( "URI" );
+        ( (XmlElement) signed.SelectSingleNode( "//ds:Reference", Ns )! ).RemoveAttribute( "URI" );
 
         var result = XmlDigSig.Verify( signed, b.Certificate );
         var sig = Assert.Single( result.Signatures );
@@ -508,7 +509,7 @@ public class VerifyTests
         Assert.Throws<ArgumentException>( () => Sign( signed, "props" ) );
 
         Sign( signed, "props-2" );
-        Assert.Equal( 2, signed.SelectNodes( "//ds:Signature", XmlNs.Manager )!.Count );
+        Assert.Equal( 2, signed.SelectNodes( "//ds:Signature", Ns )!.Count );
     }
 
 
@@ -536,11 +537,33 @@ public class VerifyTests
 
 
     /// <summary>
+    /// A caller's changes to its namespace manager are not seen by other code,
+    /// such as the library's own queries.
+    /// </summary>
+    [Fact]
+    public void NamespaceManagerIsNotShared()
+    {
+        var mine = XmlNs.CreateManager();
+        mine.RemoveNamespace( "ds", XmlNs.DigSig );
+        mine.AddNamespace( "ds", "urn:other" );
+
+        Assert.NotSame( mine, XmlNs.CreateManager() );
+        Assert.Equal( XmlNs.DigSig, XmlNs.CreateManager().LookupNamespace( "ds" ) );
+
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = SignEnveloped( b );
+
+        Assert.True( XmlDigSig.IsSigned( signed ) );
+        Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
+    }
+
+
+    /// <summary>
     /// Makes a signature malformed, the way untrusted input could be.
     /// </summary>
     private static void Break( XmlDocument signed, string malformation )
     {
-        XmlElement Select( string xpath ) => (XmlElement) signed.SelectSingleNode( xpath, XmlNs.Manager )!;
+        XmlElement Select( string xpath ) => (XmlElement) signed.SelectSingleNode( xpath, Ns )!;
         void Remove( string xpath ) { var e = Select( xpath ); e.ParentNode!.RemoveChild( e ); }
 
         switch ( malformation )
