@@ -124,7 +124,7 @@ public class BouncyHsmCryptoProvider : Pkcs11CryptoProvider
 
         if ( RuntimeInformation.IsOSPlatform( OSPlatform.Linux ) )
         {
-            return ("linux-x64", "libBouncyHsm.Pkcs11Lib.so");
+            return ("linux-x64", "BouncyHsm.Pkcs11Lib.so");
         }
 
         throw new PlatformNotSupportedException(

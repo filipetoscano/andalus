@@ -8,7 +8,7 @@ public sealed class Pkcs11CryptoProviderOptions
     /// Examples:
     ///   Linux (Luna):     /usr/safenet/lunaclient/lib/libCryptoki2_64.so
     ///   Linux (SoftHSMv2): /usr/lib/softhsm/libsofthsm2.so
-    ///   Linux (BouncyHsm): runtimes/linux-x64/native/libBouncyHsm.Pkcs11Lib.so
+    ///   Linux (BouncyHsm): runtimes/linux-x64/native/BouncyHsm.Pkcs11Lib.so
     ///   Windows (Luna):   C:\Program Files\SafeNet\LunaClient\cryptoki.dll
     /// </summary>
     public required string LibraryPath { get; init; }
