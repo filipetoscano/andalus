@@ -4,6 +4,7 @@ using Andalus.Cryptography.AwsKms;
 using Andalus.Cryptography.BouncyHsm;
 using Andalus.Cryptography.GoogleKms;
 using Andalus.Cryptography.KeyVault;
+using Azure.Identity;
 using McMaster.Extensions.CommandLineUtils;
 using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
@@ -11,7 +12,7 @@ using System.Reflection;
 namespace Andalus.Cli;
 
 /// <summary />
-[Command( "andalus", Description = "" )]
+[Command( "andalus", Description = "HSM crypto swiss-knife" )]
 [Subcommand( typeof( CertificateCommand ) )]
 [Subcommand( typeof( CsrCommand ) )]
 [Subcommand( typeof( HashCommand ) )]
@@ -27,81 +28,39 @@ public class Program
         /*
          * 
          */
+        ICryptoProvider prov;
+
+        try
+        {
+            var provider = GetCryptoProvider();
+
+            prov = provider switch
+            {
+                CryptoProvider.AwsKms => CreateAwsKmsCryptoProvider(),
+                CryptoProvider.Bouncy => CreateBouncyHsmCryptoProvider(),
+                CryptoProvider.File => CreateFileCryptoProvider(),
+                CryptoProvider.GcpKms => CreateGoogleKmsCryptoProvider(),
+                CryptoProvider.KeyVault => CreateKeyVaultCryptoProvider(),
+
+                _ => throw new ApplicationException( $"Provider '{provider}' is not implemented" )
+            };
+        }
+        catch ( ApplicationException ex )
+        {
+            Console.Error.WriteLine( ex.Message );
+
+            return 2;
+        }
+
+
+        /*
+         * 
+         */
         var app = new CommandLineApplication<Program>();
 
         var svc = new ServiceCollection();
         svc.AddOptions();
-
-        svc.AddSingleton<ICryptoProvider>( x =>
-        {
-            var provConfig = Environment.GetEnvironmentVariable( "ANDALUS_CRYPTO_PROVIDER" )?.ToLowerInvariant() ?? "file";
-            var prov = Enum.Parse<CryptoProvider>( provConfig, true );
-
-            if ( prov == CryptoProvider.File )
-            {
-                var ks = new FilesystemKeyStore( new FilesystemKeyStoreOptions()
-                {
-                    RootDirectory = Path.Combine( Environment.CurrentDirectory, "keyvault" ),
-                } );
-
-                return new KeyStoreCryptoProvider( ks );
-            }
-            else if ( prov == CryptoProvider.Bouncy )
-            {
-                var slotId = int.Parse( Environment.GetEnvironmentVariable( "ANDALUS_BOUNCY_SLOTID" ) ?? "1" );
-                var userPin = Environment.GetEnvironmentVariable( "ANDALUS_BOUNCY_USERPIN" ) ?? "";
-
-                return new BouncyHsmCryptoProvider( new BouncyHsmCryptoProviderOptions()
-                {
-                    SlotId = slotId,
-                    UserPin = userPin,
-                } );
-            }
-            else if ( prov == CryptoProvider.KeyVault )
-            {
-                var kvid = Environment.GetEnvironmentVariable( "ANDALUS_KEYVAULT" ) ?? throw new ApplicationException( "Missing ANDALUS_KEYVAULT" );
-
-                return new KeyVaultCryptoProvider( new KeyVaultCryptoProviderOptions()
-                {
-                    VaultId = new Uri( kvid ),
-                    KeyExchangeKeyName = Environment.GetEnvironmentVariable( "ANDALUS_KEYVAULT_KEK" ),
-                } );
-            }
-            else if ( prov == CryptoProvider.AwsKms )
-            {
-                var profileName = Environment.GetEnvironmentVariable( "ANDALUS_AWS_PROFILE" ) ?? throw new ApplicationException( "Missing ANDALUS_AWS_PROFILE" );
-
-                var chain = new Amazon.Runtime.CredentialManagement.CredentialProfileStoreChain();
-                chain.TryGetAWSCredentials( profileName, out var credentials );
-
-                var client = new AmazonKeyManagementServiceClient( credentials );
-
-                return new AwsKmsCryptoProvider( new AwsKmsCryptoProviderOptions()
-                {
-                    KmsClient = client,
-                } );
-            }
-            else if ( prov == CryptoProvider.GcpKms )
-            {
-                // Credentials come from Application Default Credentials
-                var projectId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_PROJECT" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_PROJECT" );
-                var locationId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_LOCATION" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_LOCATION" );
-                var keyRingId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_KEYRING" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_KEYRING" );
-
-                return new GoogleKmsCryptoProvider( new GoogleKmsCryptoProviderOptions()
-                {
-                    ProjectId = projectId,
-                    LocationId = locationId,
-                    KeyRingId = keyRingId,
-                    ImportJobId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_IMPORTJOB" ),
-                } );
-            }
-            else
-            {
-                throw new NotSupportedException();
-            }
-        } );
-
+        svc.AddSingleton<ICryptoProvider>( prov );
 
         using var sp = svc.BuildServiceProvider();
 
@@ -117,8 +76,8 @@ public class Program
         }
         catch ( Exception ex )
         {
-            Console.WriteLine( "ftl: unhandled exception during setup" );
-            Console.WriteLine( ex.ToString() );
+            Console.Error.WriteLine( "ftl: unhandled exception during setup" );
+            Console.Error.WriteLine( ex.ToString() );
 
             return 2;
         }
@@ -153,23 +112,114 @@ public class Program
         }
         catch ( UnrecognizedCommandParsingException ex )
         {
-            Console.WriteLine( "err: " + ex.Message );
+            Console.Error.WriteLine( "err: " + ex.Message );
 
             return 2;
         }
         catch ( CommandParsingException ex )
         {
-            Console.WriteLine( "err: " + ex.Message );
+            Console.Error.WriteLine( "err: " + ex.Message );
 
             return 2;
         }
         catch ( Exception ex )
         {
-            Console.WriteLine( "ftl: unhandled exception during execution" );
-            Console.WriteLine( ex.ToString() );
+            Console.Error.WriteLine( "ftl: unhandled exception during execution" );
+            Console.Error.WriteLine( ex.ToString() );
 
             return 2;
         }
+    }
+
+
+    /// <summary />
+    private static CryptoProvider GetCryptoProvider()
+    {
+        var config = Environment.GetEnvironmentVariable( "ANDALUS_PROVIDER" )?.ToLowerInvariant() ?? "file";
+
+        if ( Enum.TryParse<CryptoProvider>( config, true, out var prov ) == false )
+            throw new ApplicationException( $"Value '{config}' is an invalid crypto provider" );
+
+        if ( Enum.IsDefined<CryptoProvider>( prov ) == false )
+            throw new ApplicationException( $"Value '{prov}' is an invalid crypto provider" );
+
+        return prov;
+    }
+
+
+    /// <summary />
+    private static ICryptoProvider CreateAwsKmsCryptoProvider()
+    {
+        var profileName = Environment.GetEnvironmentVariable( "ANDALUS_AWS_PROFILE" ) ?? throw new ApplicationException( "Missing ANDALUS_AWS_PROFILE" );
+
+        var chain = new Amazon.Runtime.CredentialManagement.CredentialProfileStoreChain();
+        chain.TryGetAWSCredentials( profileName, out var credentials );
+
+        var client = new AmazonKeyManagementServiceClient( credentials );
+
+        return new AwsKmsCryptoProvider( new AwsKmsCryptoProviderOptions()
+        {
+            KmsClient = client,
+        } );
+    }
+
+
+    /// <summary />
+    private static ICryptoProvider CreateBouncyHsmCryptoProvider()
+    {
+        var slotId = int.Parse( Environment.GetEnvironmentVariable( "ANDALUS_BOUNCY_SLOTID" ) ?? "1" );
+        var userPin = Environment.GetEnvironmentVariable( "ANDALUS_BOUNCY_USERPIN" ) ?? "";
+
+        return new BouncyHsmCryptoProvider( new BouncyHsmCryptoProviderOptions()
+        {
+            SlotId = slotId,
+            UserPin = userPin,
+        } );
+    }
+
+
+    /// <summary />
+    private static ICryptoProvider CreateFileCryptoProvider()
+    {
+        var ks = new FilesystemKeyStore( new FilesystemKeyStoreOptions()
+        {
+            RootDirectory = Path.Combine( Environment.CurrentDirectory, "keyvault" ),
+        } );
+
+        return new KeyStoreCryptoProvider( ks );
+    }
+
+
+    /// <summary />
+    private static ICryptoProvider CreateGoogleKmsCryptoProvider()
+    {
+        // Credentials come from Application Default Credentials
+        var projectId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_PROJECT" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_PROJECT" );
+        var locationId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_LOCATION" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_LOCATION" );
+        var keyRingId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_KEYRING" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_KEYRING" );
+
+        return new GoogleKmsCryptoProvider( new GoogleKmsCryptoProviderOptions()
+        {
+            ProjectId = projectId,
+            LocationId = locationId,
+            KeyRingId = keyRingId,
+            ImportJobId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_IMPORTJOB" ),
+        } );
+    }
+
+
+    /// <summary />
+    private static ICryptoProvider CreateKeyVaultCryptoProvider()
+    {
+        var kvid = Environment.GetEnvironmentVariable( "ANDALUS_KEYVAULT" ) ?? throw new ApplicationException( "Missing ANDALUS_KEYVAULT" );
+        var cred = new DefaultAzureCredential();
+
+        return new KeyVaultCryptoProvider( new KeyVaultCryptoProviderOptions()
+        {
+            VaultId = new Uri( kvid ),
+            TokenCredential = cred,
+            KeyExchangeKeyName = Environment.GetEnvironmentVariable( "ANDALUS_KEYVAULT_KEK" ),
+        } );
     }
 
 
