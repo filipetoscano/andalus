@@ -1,8 +1,8 @@
-﻿using Amazon;
-using Amazon.KeyManagementService;
+﻿using Amazon.KeyManagementService;
 using Andalus.Cryptography;
 using Andalus.Cryptography.AwsKms;
 using Andalus.Cryptography.BouncyHsm;
+using Andalus.Cryptography.GoogleKms;
 using Andalus.Cryptography.KeyVault;
 using McMaster.Extensions.CommandLineUtils;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,9 +34,10 @@ public class Program
 
         svc.AddSingleton<ICryptoProvider>( x =>
         {
-            var prov = Environment.GetEnvironmentVariable( "ANDALUS_CRYPTO_PROVIDER" )?.ToLowerInvariant() ?? "file";
+            var provConfig = Environment.GetEnvironmentVariable( "ANDALUS_CRYPTO_PROVIDER" )?.ToLowerInvariant() ?? "file";
+            var prov = Enum.Parse<CryptoProvider>( provConfig, true );
 
-            if ( prov == "file" )
+            if ( prov == CryptoProvider.File )
             {
                 var ks = new FilesystemKeyStore( new FilesystemKeyStoreOptions()
                 {
@@ -45,7 +46,7 @@ public class Program
 
                 return new KeyStoreCryptoProvider( ks );
             }
-            else if ( prov == "bouncy" )
+            else if ( prov == CryptoProvider.Bouncy )
             {
                 var slotId = int.Parse( Environment.GetEnvironmentVariable( "ANDALUS_BOUNCY_SLOTID" ) ?? "1" );
                 var userPin = Environment.GetEnvironmentVariable( "ANDALUS_BOUNCY_USERPIN" ) ?? "";
@@ -56,7 +57,7 @@ public class Program
                     UserPin = userPin,
                 } );
             }
-            else if ( prov == "keyvault" )
+            else if ( prov == CryptoProvider.KeyVault )
             {
                 var kvid = Environment.GetEnvironmentVariable( "ANDALUS_KEYVAULT" ) ?? throw new ApplicationException( "Missing ANDALUS_KEYVAULT" );
 
@@ -66,7 +67,7 @@ public class Program
                     KeyExchangeKeyName = Environment.GetEnvironmentVariable( "ANDALUS_KEYVAULT_KEK" ),
                 } );
             }
-            else if ( prov == "awskms" )
+            else if ( prov == CryptoProvider.AwsKms )
             {
                 var profileName = Environment.GetEnvironmentVariable( "ANDALUS_AWS_PROFILE" ) ?? throw new ApplicationException( "Missing ANDALUS_AWS_PROFILE" );
 
@@ -78,6 +79,21 @@ public class Program
                 return new AwsKmsCryptoProvider( new AwsKmsCryptoProviderOptions()
                 {
                     KmsClient = client,
+                } );
+            }
+            else if ( prov == CryptoProvider.GcpKms )
+            {
+                // Credentials come from Application Default Credentials
+                var projectId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_PROJECT" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_PROJECT" );
+                var locationId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_LOCATION" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_LOCATION" );
+                var keyRingId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_KEYRING" ) ?? throw new ApplicationException( "Missing ANDALUS_GCP_KEYRING" );
+
+                return new GoogleKmsCryptoProvider( new GoogleKmsCryptoProviderOptions()
+                {
+                    ProjectId = projectId,
+                    LocationId = locationId,
+                    KeyRingId = keyRingId,
+                    ImportJobId = Environment.GetEnvironmentVariable( "ANDALUS_GCP_IMPORTJOB" ),
                 } );
             }
             else
