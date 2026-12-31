@@ -42,6 +42,11 @@ internal sealed class FakeKeyClient : KeyClient
     /// </summary>
     public bool HoldDeletion { get; set; }
 
+    /// <summary>
+    /// When set, imports store another P-256 key instead of the one sent.
+    /// </summary>
+    public bool ServeOtherKey { get; set; }
+
 
     /// <inheritdoc />
     public override Task<Response<KeyVaultKey>> CreateEcKeyAsync( CreateEcKeyOptions ecKeyOptions, CancellationToken cancellationToken = default )
@@ -95,6 +100,9 @@ internal sealed class FakeKeyClient : KeyClient
     public override Task<Response<KeyVaultKey>> ImportKeyAsync( ImportKeyOptions importKeyOptions, CancellationToken cancellationToken = default )
     {
         ImportRequests.Add( importKeyOptions );
+
+        if ( ServeOtherKey == true )
+            return Add( importKeyOptions.Name, FakeKey.FromEc( ECDsa.Create( ECCurve.NamedCurves.nistP256 ) ) );
 
         var jwk = importKeyOptions.Key;
 

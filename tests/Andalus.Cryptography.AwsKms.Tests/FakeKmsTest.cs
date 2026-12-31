@@ -61,6 +61,7 @@ public class FakeKmsTest
         {
             KeyName = "imported",
             KeyType = keyType,
+            Tags = { [ "origin" ] = "import" },
         }, keyPair, ct );
 
         // The fake unwrapped the material with the wrapping algorithm the provider asked for
@@ -69,7 +70,14 @@ public class FakeKmsTest
             : AlgorithmSpec.RSAES_OAEP_SHA_256;
 
         Assert.Equal( expectedWrap, Assert.Single( kms.ImportParameterRequests ).WrappingAlgorithm );
-        Assert.Equal( OriginType.EXTERNAL, Assert.Single( kms.CreateKeyRequests ).Origin );
+
+        var created = Assert.Single( kms.CreateKeyRequests );
+        Assert.Equal( OriginType.EXTERNAL, created.Origin );
+
+        var tag = Assert.Single( created.Tags );
+        Assert.Equal( "origin", tag.TagKey );
+        Assert.Equal( "import", tag.TagValue );
+
         Assert.Empty( kms.DeletionRequests );
 
         // The imported key is the one from the key pair
@@ -103,6 +111,29 @@ public class FakeKmsTest
     }
 
 
+    /// <summary>
+    /// When deleting the shell fails too, the caller gets the reason for the
+    /// failed import, not for the failed cleanup.
+    /// </summary>
+    [Fact]
+    public async Task ImportFailureIsKeptWhenCleanupFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        kms.FailAlias = true;
+        kms.FailDeletion = true;
+
+        await Assert.ThrowsAsync<AlreadyExistsException>( () => p.ImportKeyPairAsync( new KeyCreationOptions()
+        {
+            KeyName = "taken",
+            KeyType = KeyType.EcdsaP256,
+        }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.Equal( 1, kms.DeletionCalls );
+        Assert.Empty( kms.DeletionRequests );
+    }
+
+
     /// <summary />
     [Fact]
     public async Task RemoveSchedulesDeletion()
@@ -130,6 +161,21 @@ public class FakeKmsTest
         var key = await p.CreateKeyPairAsync( new KeyCreationOptions() { KeyName = "k", KeyType = KeyType.EcdsaP256 }, ct );
 
         await Assert.ThrowsAsync<InvalidOperationException>( () => p.RemoveKeyPairAsync( key, ct ) );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task RemoveUnknownKeyThrows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+
+        var key = new KeyReference() { KeyId = "arn:aws:kms:eu-west-1:111122223333:key/unknown", KeyType = KeyType.EcdsaP256 };
+
+        await Assert.ThrowsAsync<NotFoundException>( () => p.RemoveKeyPairAsync( key, ct ) );
+
+        Assert.Empty( kms.DeletionRequests );
     }
 
 
@@ -228,6 +274,9 @@ public class FakeKmsTest
         public List<CreateAliasRequest> Aliases { get; } = new();
         public List<GetParametersForImportRequest> ImportParameterRequests { get; } = new();
         public List<ScheduleKeyDeletionRequest> DeletionRequests { get; } = new();
+
+        /// <summary>Deletions asked for, failed ones included.</summary>
+        public int DeletionCalls { get; private set; }
 
 
         public override Task<CreateKeyResponse> CreateKeyAsync( CreateKeyRequest request, CancellationToken cancellationToken = default )
@@ -361,6 +410,11 @@ public class FakeKmsTest
 
         public override Task<ScheduleKeyDeletionResponse> ScheduleKeyDeletionAsync( ScheduleKeyDeletionRequest request, CancellationToken cancellationToken = default )
         {
+            this.DeletionCalls++;
+
+            if ( _keys.ContainsKey( request.KeyId ) == false )
+                throw new NotFoundException( $"Key '{request.KeyId}' does not exist." );
+
             if ( this.FailDeletion == true )
                 throw new KMSInvalidStateException( "Key is pending deletion." );
 

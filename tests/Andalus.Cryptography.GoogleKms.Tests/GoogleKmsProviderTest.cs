@@ -317,6 +317,26 @@ public class GoogleKmsProviderTest
 
     /// <summary />
     [Fact]
+    public async Task CreateSetsLabels()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+
+        await p.CreateKeyPairAsync( new KeyCreationOptions()
+        {
+            KeyName = "k",
+            KeyType = KeyType.EcdsaP256,
+            Tags = { [ "env" ] = "test" },
+        }, ct );
+
+        var label = Assert.Single( kms.Created!.CryptoKey.Labels );
+        Assert.Equal( "env", label.Key );
+        Assert.Equal( "test", label.Value );
+    }
+
+
+    /// <summary />
+    [Fact]
     public async Task ImportCreatesImportOnlyKey()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -422,12 +442,13 @@ public class GoogleKmsProviderTest
 
 
     /// <summary>
-    /// A job which is missing, expired, not HSM, or uses an unknown method is
+    /// A job which is missing, expired, not active, not HSM, or uses an unknown method is
     /// rejected before the key is created: a failed import uses up the name.
     /// </summary>
     [Theory]
     [InlineData( "missing" )]
     [InlineData( "expired" )]
+    [InlineData( "inactive" )]
     [InlineData( "software" )]
     [InlineData( "method" )]
     public async Task UnusableImportJobIsRejected( string problem )
@@ -437,6 +458,8 @@ public class GoogleKmsProviderTest
 
         if ( problem == "expired" )
             kms.AddImportJob( "job", state: ImportJobState.Expired );
+        else if ( problem == "inactive" )
+            kms.AddImportJob( "job", state: ImportJobState.Unspecified );
         else if ( problem == "software" )
             kms.AddImportJob( "job", protection: ProtectionLevel.Software );
         else if ( problem == "method" )
@@ -446,7 +469,7 @@ public class GoogleKmsProviderTest
 
         Assert.IsType( problem == "method" ? typeof( NotSupportedException ) : typeof( InvalidOperationException ), ex );
         Assert.Contains( "importJobs/job", ex.Message );
-        Assert.Contains( problem switch { "missing" => "does not exist", "expired" => "expired on", "software" => "Software", _ => "Unspecified" }, ex.Message );
+        Assert.Contains( problem switch { "missing" => "does not exist", "expired" => "expired on", "inactive" => "not active", "software" => "Software", _ => "Unspecified" }, ex.Message );
         Assert.Null( kms.Created );
     }
 
@@ -498,6 +521,67 @@ public class GoogleKmsProviderTest
         await Assert.ThrowsAsync<CryptographicException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
 
         Assert.EndsWith( "/cryptoKeys/imp/cryptoKeyVersions/1", Assert.Single( kms.Destroyed ) );
+        Assert.Empty( kms.DeletedKeys );
+    }
+
+
+    /// <summary>
+    /// A version in any state other than enabled cannot sign: the import fails,
+    /// and the key, whose version is already gone, is deleted.
+    /// </summary>
+    [Fact]
+    public async Task ImportRejectsVersionNotEnabled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        kms.VersionStates.Enqueue( VersionState.Destroyed );
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.Contains( "is Destroyed, not enabled", ex.Message );
+        Assert.EndsWith( "/cryptoKeys/imp", Assert.Single( kms.DeletedKeys ) );
+        Assert.Empty( kms.DeletedVersions );
+        Assert.Empty( kms.Destroyed );
+    }
+
+
+    /// <summary>
+    /// Google can neither delete nor destroy a version which is still pending
+    /// import: cancelling the wait leaves it alone.
+    /// </summary>
+    [Fact]
+    public async Task ImportCancelledWhilePendingIsNotCleanedUp()
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource( TestContext.Current.CancellationToken );
+        var (p, kms) = Create();
+        kms.VersionStates.Enqueue( VersionState.PendingImport );
+        kms.OnImport = cts.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), cts.Token ) );
+
+        Assert.Single( kms.Imports );
+        Assert.Empty( kms.Destroyed );
+        Assert.Empty( kms.DeletedVersions );
+        Assert.Empty( kms.DeletedKeys );
+    }
+
+
+    /// <summary>
+    /// When the cleanup fails too, the caller gets the reason for the failed
+    /// import, not for the failed cleanup.
+    /// </summary>
+    [Fact]
+    public async Task ImportFailureIsKeptWhenCleanupFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create();
+        kms.VersionStates.Enqueue( VersionState.ImportFailed );
+        kms.FailDeletion = true;
+
+        var ex = await Assert.ThrowsAsync<CryptographicException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.Contains( FakeKms.FailureReason, ex.Message );
+        Assert.Single( kms.DeletedVersions );
         Assert.Empty( kms.DeletedKeys );
     }
 
@@ -636,6 +720,12 @@ public class GoogleKmsProviderTest
         /// <summary>Serve another public key after an import.</summary>
         public bool ServeOtherKey { get; set; }
 
+        /// <summary>Called on each import, before it returns.</summary>
+        public Action? OnImport { get; set; }
+
+        /// <summary>Reject the deletion of versions, once recorded.</summary>
+        public bool FailDeletion { get; set; }
+
         public int GetImportJobCalls { get; private set; }
 
         /// <summary>Import jobs, by resource name.</summary>
@@ -755,6 +845,7 @@ public class GoogleKmsProviderTest
         public override Task<CryptoKeyVersion> ImportCryptoKeyVersionAsync( ImportCryptoKeyVersionRequest request, CallSettings? callSettings = null )
         {
             this.Imports.Add( request );
+            this.OnImport?.Invoke();
 
             var method = this.ImportJobs[ request.ImportJob ].ImportMethod;
             var wrappingKey = WrappingKeyFor( method );
@@ -808,6 +899,9 @@ public class GoogleKmsProviderTest
         public override Task<Operation<Empty, DeleteCryptoKeyVersionMetadata>> DeleteCryptoKeyVersionAsync( DeleteCryptoKeyVersionRequest request, CallSettings? callSettings = null )
         {
             this.DeletedVersions.Add( request.Name );
+
+            if ( this.FailDeletion == true )
+                throw new RpcException( new Status( StatusCode.PermissionDenied, "not allowed" ) );
 
             // The provider does not wait for the operation
             return Task.FromResult<Operation<Empty, DeleteCryptoKeyVersionMetadata>>( null! );

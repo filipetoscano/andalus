@@ -223,6 +223,7 @@ public class XadesVerifyTests
     [Theory]
     [InlineData( "digest of other certificate", "does not identify the certificate" )]
     [InlineData( "unknown digest method", "does not identify the certificate" )]
+    [InlineData( "no DigestValue", "does not identify the certificate" )]
     [InlineData( "no Cert", "does not identify the certificate" )]
     [InlineData( "other serial number", "issuer and serial number" )]
     [InlineData( "serial number not a number", "issuer and serial number" )]
@@ -239,6 +240,7 @@ public class XadesVerifyTests
         {
             "digest of other certificate" => [ V1( c.Other, SignedXml.XmlDsigSHA256Url ) ],
             "unknown digest method" => [ V1( cert, "urn:unknown" ) ],
+            "no DigestValue" => [ $"<xades:SigningCertificate xmlns:xades='{XmlNs.Xades132}' xmlns:ds='{XmlNs.DigSig}'><xades:Cert><xades:CertDigest><ds:DigestMethod Algorithm='{SignedXml.XmlDsigSHA256Url}' /></xades:CertDigest></xades:Cert></xades:SigningCertificate>" ],
             "no Cert" => [ $"<xades:SigningCertificate xmlns:xades='{XmlNs.Xades132}' />" ],
             "other serial number" => [ V1( cert, SignedXml.XmlDsigSHA256Url, serial: "12345" ) ],
             "serial number not a number" => [ V1( cert, SignedXml.XmlDsigSHA256Url, serial: "0x12" ) ],
@@ -275,6 +277,87 @@ public class XadesVerifyTests
 
 
     /// <summary>
+    /// The signed properties are kept, so that their digest still matches, but
+    /// are no longer in xades:QualifyingProperties.
+    /// </summary>
+    [Fact]
+    public void SignedPropertiesWithoutQualifyingPropertiesAreNotValid()
+    {
+        var c = Crafted.Value;
+        var signed = SignCrafted( c.Certificate );
+
+        var qualifying = signed.SelectSingleNode( "//x132:QualifyingProperties", Ns )!;
+        var properties = qualifying.SelectSingleNode( "x132:SignedProperties", Ns )!;
+        qualifying.ParentNode!.ReplaceChild( properties, qualifying );
+
+        AssertNotValid( signed, "has no xades:QualifyingProperties" );
+    }
+
+
+    /// <summary>
+    /// A second xades:SignedProperties can be added without breaking the
+    /// signature: which of the two is signed would be ambiguous.
+    /// </summary>
+    [Fact]
+    public void SecondSignedPropertiesIsNotValid()
+    {
+        var c = Crafted.Value;
+        var signed = SignCrafted( c.Certificate );
+
+        var properties = signed.SelectSingleNode( "//x132:SignedProperties", Ns )!;
+        var copy = (XmlElement) properties.CloneNode( true );
+        copy.SetAttribute( "Id", "copy" );
+        properties.ParentNode!.AppendChild( copy );
+
+        AssertNotValid( signed, "exactly one xades:SignedProperties" );
+    }
+
+
+    /// <summary>
+    /// The signature itself is valid: it was made over these properties.
+    /// </summary>
+    [Theory]
+    [InlineData( "no SignedProperties", false, "exactly one xades:SignedProperties" )]
+    [InlineData( "no Id", false, "xades:SignedProperties is not signed" )]
+    [InlineData( "no SignedSignatureProperties", true, "exactly one xades:SignedSignatureProperties" )]
+    [InlineData( "two SignedSignatureProperties", true, "exactly one xades:SignedSignatureProperties" )]
+    public void MalformedPropertiesAreNotValid( string malformation, bool referenceProperties, string error )
+    {
+        var c = Crafted.Value;
+
+        var signed = SignCrafted( c.Certificate, referenceProperties: referenceProperties, edit: qualifying =>
+        {
+            var properties = (XmlElement) qualifying.SelectSingleNode( "x132:SignedProperties", Ns )!;
+            var signatureProperties = properties.SelectSingleNode( "x132:SignedSignatureProperties", Ns )!;
+
+            switch ( malformation )
+            {
+                case "no SignedProperties":
+                    qualifying.RemoveChild( properties );
+                    break;
+
+                case "no Id":
+                    properties.RemoveAttribute( "Id" );
+                    break;
+
+                case "no SignedSignatureProperties":
+                    properties.RemoveChild( signatureProperties );
+                    break;
+
+                case "two SignedSignatureProperties":
+                    properties.AppendChild( signatureProperties.CloneNode( true ) );
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException( nameof( malformation ) );
+            }
+        } );
+
+        AssertNotValid( signed, error );
+    }
+
+
+    /// <summary>
     /// Without a certificate in the key info, the signing certificate property
     /// can be checked only against one the caller supplies.
     /// </summary>
@@ -305,6 +388,22 @@ public class XadesVerifyTests
         }, cancellationToken: TestContext.Current.CancellationToken );
 
         return (doc, signed);
+    }
+
+
+    /// <summary>
+    /// The crafted signature is rejected with this error, whether or not the
+    /// caller supplies the certificate.
+    /// </summary>
+    private static void AssertNotValid( XmlDocument signed, string error )
+    {
+        foreach ( var certificate in new[] { Crafted.Value.Certificate, null } )
+        {
+            var result = Assert.Single( XmlDigSig.Verify( signed, certificate ).Signatures );
+
+            Assert.False( result.IsValid );
+            Assert.Contains( error, result.Error );
+        }
     }
 
 
@@ -362,11 +461,13 @@ public class XadesVerifyTests
     /// </param>
     /// <param name="referenceProperties">Whether a reference signs xades:SignedProperties.</param>
     /// <param name="keyInfoCertificate">Whether the key info holds the certificate, or only the key.</param>
+    /// <param name="edit">Changes xades:QualifyingProperties before it is signed.</param>
     private static XmlDocument SignCrafted(
         X509Certificate2 certificate,
         string[]? signingCertificates = null,
         bool referenceProperties = true,
-        bool keyInfoCertificate = true )
+        bool keyInfoCertificate = true,
+        Action<XmlElement>? edit = null )
     {
         var doc = Load( "<root><data>value</data></root>" );
         var key = certificate.GetRSAPrivateKey()!;
@@ -396,6 +497,8 @@ public class XadesVerifyTests
                 ssp.AppendChild( qualifying.OwnerDocument.ImportNode( fragment.DocumentElement!, true ) );
             }
         }
+
+        edit?.Invoke( qualifying );
 
         signedXml.AddObject( new DataObject( "xades", "", "", qualifying ) );
 

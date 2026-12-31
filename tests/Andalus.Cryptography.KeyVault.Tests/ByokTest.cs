@@ -154,6 +154,25 @@ public class ByokTest
     }
 
 
+    /// <summary>
+    /// The key which Key Vault holds after the import must be the one sent.
+    /// </summary>
+    [Fact]
+    public async Task ImportThrowsWhenPublicKeyDiffers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kv) = Create();
+        kv.AddKeyExchangeKey( Kek );
+        kv.ServeOtherKey = true;
+
+        var ex = await Assert.ThrowsAsync<CryptographicException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imported", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.Contains( "does not match the key pair", ex.Message );
+        Assert.Contains( "/keys/imported/", ex.Message );
+        Assert.Single( kv.ImportRequests );
+    }
+
+
     /// <summary />
     private static (KeyVaultCryptoProvider Provider, FakeKeyClient KeyVault) Create()
     {
