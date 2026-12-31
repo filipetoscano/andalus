@@ -403,6 +403,7 @@ public class XmlDigSig
     {
         Check( nameof( document ), document );
         options ??= new XmlDigSigOptions();
+        EnsurePropertiesIdIsFree( document, options );
 
 
         /*
@@ -424,10 +425,8 @@ public class XmlDigSig
         var docRef = CreateReference( "", options, enveloped: true );
         signedXml.AddReference( docRef );
 
-        if ( options.Profile == SignatureProfile.Xades132 )
-            AddXades132Reference( signedXml, hashAlgorithm, options );
-        else if ( options.Profile == SignatureProfile.Xades141 )
-            AddXades141Reference( signedXml, hashAlgorithm, options );
+        if ( options.Profile is SignatureProfile.Xades132 or SignatureProfile.Xades141 )
+            AddXadesReference( signedXml, hashAlgorithm, options );
 
 
         /*
@@ -452,6 +451,7 @@ public class XmlDigSig
     {
         Check( nameof( document ), document );
         options ??= new XmlDigSigOptions();
+        EnsurePropertiesIdIsFree( document, options );
 
 
         /*
@@ -472,10 +472,8 @@ public class XmlDigSig
         var objRef = CreateReference( $"#{objectId}", options );
         signedXml.AddReference( objRef );
 
-        if ( options.Profile == SignatureProfile.Xades132 )
-            AddXades132Reference( signedXml, hashAlgorithm, options );
-        else if ( options.Profile == SignatureProfile.Xades141 )
-            AddXades141Reference( signedXml, hashAlgorithm, options );
+        if ( options.Profile is SignatureProfile.Xades132 or SignatureProfile.Xades141 )
+            AddXadesReference( signedXml, hashAlgorithm, options );
 
 
         /*
@@ -498,6 +496,7 @@ public class XmlDigSig
     {
         Check( nameof( document ), document );
         options ??= new XmlDigSigOptions();
+        EnsurePropertiesIdIsFree( document, options );
 
 
         /*
@@ -512,10 +511,8 @@ public class XmlDigSig
         var extRef = CreateReference( "", options );
         signedXml.AddReference( extRef );
 
-        if ( options.Profile == SignatureProfile.Xades132 )
-            AddXades132Reference( signedXml, hashAlgorithm, options );
-        else if ( options.Profile == SignatureProfile.Xades141 )
-            AddXades141Reference( signedXml, hashAlgorithm, options );
+        if ( options.Profile is SignatureProfile.Xades132 or SignatureProfile.Xades141 )
+            AddXadesReference( signedXml, hashAlgorithm, options );
 
 
         /*
@@ -573,17 +570,25 @@ public class XmlDigSig
     }
 
 
-    /// <summary />
-    private static void AddXades132Reference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
+    /// <summary>
+    /// Adds the XAdES qualifying properties, as a <c>ds:Object</c>, and a reference
+    /// to their <c>xades:SignedProperties</c>.
+    /// </summary>
+    private static void AddXadesReference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
     {
         if ( options.Certificate is null )
-            throw new InvalidOperationException( "Certificate is required for XAdES 1.3.2 profile." );
+            throw new InvalidOperationException( options.Profile == SignatureProfile.Xades132
+                ? "Certificate is required for XAdES 1.3.2 profile."
+                : "Certificate is required for XAdES 1.4.1 profile." );
 
         var sigId = "sig-" + Guid.NewGuid().ToString();
         signedXml.Signature.Id = sigId;
 
         var tempDoc = new XmlDocument { PreserveWhitespace = true };
-        var xadesElement = Xades132.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId );
+        var xadesElement = options.Profile == SignatureProfile.Xades132
+            ? Xades132.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId )
+            : Xades141.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId );
+
         xadesElement.SetAttribute( "Target", "#" + sigId );
 
         var signedPropsId = xadesElement
@@ -606,33 +611,41 @@ public class XmlDigSig
     }
 
 
-    /// <summary />
-    private static void AddXades141Reference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
+    /// <summary>
+    /// A fixed <see cref="XmlDigSigOptions.PropertiesId" /> must not be in use in
+    /// the document.
+    /// </summary>
+    /// <remarks>
+    /// While signing, the reference to <c>xades:SignedProperties</c> resolves
+    /// against the document first: it would digest the element already there,
+    /// and the signed document would hold the id twice, which fails verification.
+    /// This holds for every signature type: an enveloping signature copies the
+    /// document into a <c>ds:Object</c>, which is searched before the properties.
+    /// </remarks>
+    /// <exception cref="ArgumentException">An element of the document has that id.</exception>
+    private static void EnsurePropertiesIdIsFree( XmlDocument document, XmlDigSigOptions options )
     {
-        if ( options.Certificate is null )
-            throw new InvalidOperationException( "Certificate is required for XAdES 1.4.1 profile." );
+        if ( options.PropertiesId == null )
+            return;
 
-        var sigId = "sig-" + Guid.NewGuid().ToString();
-        signedXml.Signature.Id = sigId;
+        if ( options.Profile is not ( SignatureProfile.Xades132 or SignatureProfile.Xades141 ) )
+            return;
 
-        var tempDoc = new XmlDocument { PreserveWhitespace = true };
-        var xadesElement = Xades141.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId );
-        xadesElement.SetAttribute( "Target", "#" + sigId );
+        var id = options.PropertiesId;
 
-        var signedPropsId = xadesElement
-            .SelectSingleNode( "//x132:SignedProperties/@Id", XmlNs.Manager )!.Value;
-
-        var xadesObject = new DataObject( "xades-object-" + Guid.NewGuid(), "", "", xadesElement );
-        signedXml.AddObject( xadesObject );
-
-        var xadesRef = new Reference( "#" + signedPropsId )
+        foreach ( XmlElement element in document.GetElementsByTagName( "*" ) )
         {
-            Type = "http://uri.etsi.org/01903#SignedProperties",
-            DigestMethod = ToDigestMethod( hashAlgorithm ),
-        };
+            // Most elements have no attributes: skip them without reading any
+            if ( element.HasAttributes == false )
+                continue;
 
-        xadesRef.AddTransform( CreateCanonicalizationTransform( options.XadesCanonicalization ?? XmlCanonicalization.XmlDsigExcC14NTransform ) );
-        signedXml.AddReference( xadesRef );
+            // The attributes which SignedXml resolves #id references against
+            foreach ( XmlAttribute attr in element.Attributes )
+            {
+                if ( attr.Name is "Id" or "id" or "ID" && attr.Value == id )
+                    throw new ArgumentException( $"The document already has an element with id '{id}': each signature needs its own PropertiesId.", nameof( options ) );
+            }
+        }
     }
 
 

@@ -454,6 +454,88 @@ public class VerifyTests
 
 
     /// <summary>
+    /// A fixed PropertiesId already used in the document would be digested
+    /// instead of xades:SignedProperties, and appear twice in the result:
+    /// signing refuses it, leaving the document unchanged.
+    /// </summary>
+    [Theory]
+    [InlineData( SignatureType.Enveloped, SignatureProfile.Xades132 )]
+    [InlineData( SignatureType.Enveloping, SignatureProfile.Xades132 )]
+    [InlineData( SignatureType.Detached, SignatureProfile.Xades132 )]
+    [InlineData( SignatureType.Enveloped, SignatureProfile.Xades141 )]
+    [InlineData( SignatureType.Enveloping, SignatureProfile.Xades141 )]
+    [InlineData( SignatureType.Detached, SignatureProfile.Xades141 )]
+    public void PropertiesIdInUseIsRejected( SignatureType signatureType, SignatureProfile profile )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        foreach ( var attribute in new[] { "Id", "id", "ID" } )
+        {
+            var doc = Load( $"<root><data {attribute}='props'>value</data></root>" );
+            var before = doc.OuterXml;
+
+            var ex = Assert.Throws<ArgumentException>( () => XmlDigSig.Sign( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+            {
+                Profile = profile,
+                Certificate = b.Certificate,
+                PropertiesId = "props",
+            } ) );
+
+            Assert.Contains( "'props'", ex.Message );
+            Assert.Equal( before, doc.OuterXml );
+        }
+    }
+
+
+    /// <summary>
+    /// Ids must be unique in a document: each signature needs its own.
+    /// </summary>
+    [Fact]
+    public void SecondSignatureNeedsItsOwnPropertiesId()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        XmlDocument Sign( XmlDocument doc, string id ) => XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Profile = SignatureProfile.Xades132,
+            Certificate = b.Certificate,
+            PropertiesId = id,
+        } );
+
+        var signed = Sign( Load( "<root><data>value</data></root>" ), "props" );
+        Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
+
+        Assert.Throws<ArgumentException>( () => Sign( signed, "props" ) );
+
+        Sign( signed, "props-2" );
+        Assert.Equal( 2, signed.SelectNodes( "//ds:Signature", XmlNs.Manager )!.Count );
+    }
+
+
+    /// <summary>
+    /// Only a fixed PropertiesId is checked: generated ones are unique, and an
+    /// id in the document is no concern of a plain XML signature.
+    /// </summary>
+    [Theory]
+    [InlineData( SignatureProfile.Xades132, null )]
+    [InlineData( SignatureProfile.XmlDigSig, "props" )]
+    public void UnfixedPropertiesIdIsNotChecked( SignatureProfile profile, string? propertiesId )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var doc = Load( "<root><data Id='props'>value</data></root>" );
+
+        var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Profile = profile,
+            Certificate = b.Certificate,
+            PropertiesId = propertiesId,
+        } );
+
+        Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
+    }
+
+
+    /// <summary>
     /// Makes a signature malformed, the way untrusted input could be.
     /// </summary>
     private static void Break( XmlDocument signed, string malformation )
