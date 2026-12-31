@@ -15,21 +15,25 @@ public class HashCommand
 
 
     /// <summary />
-    [Argument( 0, Description = "" )]
+    [Argument( 0, Description = "Input file name" )]
     [Required]
     [FileExists]
-    public string? Filepath { get; set; }
+    public string? InputFilename { get; set; }
 
 
     /// <summary />
-    [Option( "-n|--hash-name", CommandOptionType.SingleValue, Description = "" )]
+    [Option( "-n|--hash-algo", CommandOptionType.SingleValue, Description = "Hash algorithm" )]
     public string HashAlgorithmName { get; set; } = "SHA256";
+
+    /// <summary />
+    [Option( "-h|--hex", CommandOptionType.NoValue, Description = "As hex string" )]
+    public bool AsHexString { get; set; }
 
 
     /// <summary />
     public async Task<int> OnExecuteAsync()
     {
-        var bytes = await File.ReadAllBytesAsync( this.Filepath! );
+        var bytes = await File.ReadAllBytesAsync( this.InputFilename! );
 
         var hash = this.HashAlgorithmName.ToUpperInvariant() switch
         {
@@ -42,7 +46,10 @@ public class HashCommand
             _ => throw new ArgumentException( $"Unknown hash algorithm '{this.HashAlgorithmName}'." ),
         };
 
-        Console.WriteLine( Convert.ToBase64String( hash ) );
+        if ( this.AsHexString == true )
+            Console.WriteLine( Convert.ToHexStringLower( hash ) );
+        else
+            Console.WriteLine( Convert.ToBase64String( hash ) );
 
         return 0;
     }
