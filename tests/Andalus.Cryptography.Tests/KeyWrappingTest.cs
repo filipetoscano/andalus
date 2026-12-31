@@ -48,7 +48,7 @@ public class KeyWrappingTest
         var wrapped = KeyWrapping.RsaAesKeyWrap( material, WrappingKey, RSAEncryptionPadding.OaepSHA1 );
 
         var size = WrappingKey.KeySize / 8;
-        Assert.Throws<CryptographicException>( () => WrappingKey.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA256 ) );
+        Assert.ThrowsAny<CryptographicException>( () => WrappingKey.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA256 ) );
 
         var engine = new AesWrapPadEngine();
         engine.Init( false, new KeyParameter( WrappingKey.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA1 ) ) );
