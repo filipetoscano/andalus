@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Cryptography.Xml;
 using System.Xml;
+using System.Xml.XPath;
 
 namespace Andalus.Cryptography.Xml;
 
@@ -189,6 +190,46 @@ public class XmlDigSig
     /// otherwise, it must sign the whole document.
     /// </param>
     private static VerifySignatureResult VerifySignature(
+        XmlDocument document,
+        XmlElement signatureElement,
+        X509Certificate2? certificate,
+        bool enveloping )
+    {
+        try
+        {
+            return VerifySignatureCore( document, signatureElement, certificate, enveloping );
+        }
+        catch ( Exception ex ) when ( IsMalformedSignature( ex ) == true )
+        {
+            // Untrusted input: a signature which cannot be checked is not valid
+            return new VerifySignatureResult()
+            {
+                Id = signatureElement.GetAttribute( "Id" ),
+                IsValid = false,
+                SignatureElement = signatureElement,
+                Error = ex.Message,
+            };
+        }
+    }
+
+
+    /// <summary>
+    /// Exceptions which <see cref="SignedXml" /> throws on a malformed signature:
+    /// a missing or misplaced element, invalid base64, an unknown algorithm or
+    /// transform, an ambiguous reference, a malformed certificate or XPath.
+    /// </summary>
+    private static bool IsMalformedSignature( Exception ex )
+    {
+        return ex is CryptographicException
+            or FormatException
+            or ArgumentException
+            or XmlException
+            or XPathException;
+    }
+
+
+    /// <summary />
+    private static VerifySignatureResult VerifySignatureCore(
         XmlDocument document,
         XmlElement signatureElement,
         X509Certificate2? certificate,

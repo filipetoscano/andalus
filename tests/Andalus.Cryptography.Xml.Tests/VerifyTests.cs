@@ -331,6 +331,171 @@ public class VerifyTests
     }
 
 
+    /// <summary>
+    /// A malformed signature in untrusted input is not valid: verification
+    /// reports why, and does not throw.
+    /// </summary>
+    [Theory]
+    [InlineData( "empty SignedInfo" )]
+    [InlineData( "no SignatureValue" )]
+    [InlineData( "SignatureValue not base64" )]
+    [InlineData( "unknown SignatureMethod" )]
+    [InlineData( "unknown transform" )]
+    [InlineData( "DigestValue not base64" )]
+    [InlineData( "no DigestValue" )]
+    [InlineData( "certificate not base64" )]
+    [InlineData( "certificate garbage" )]
+    [InlineData( "XPath canonicalization" )]
+    [InlineData( "ambiguous reference" )]
+    public void MalformedSignatureIsNotValid( string malformation )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        foreach ( var withCertificate in new[] { true, false } )
+        {
+            var signed = SignEnveloped( b );
+            Break( signed, malformation );
+
+            var result = withCertificate == true ? XmlDigSig.Verify( signed, b.Certificate ) : XmlDigSig.Verify( signed );
+            var sig = Assert.Single( result.Signatures );
+
+            Assert.False( result.IsValid );
+            Assert.False( sig.IsValid );
+            Assert.NotNull( sig.Error );
+            Assert.Null( sig.Certificate );
+
+            Assert.False( withCertificate == true ? XmlDigSig.VerifyAll( signed, b.Certificate ) : XmlDigSig.VerifyAll( signed ) );
+        }
+    }
+
+
+    /// <summary />
+    [Fact]
+    public void MalformedEnvelopingAndDetachedSignaturesAreNotValid()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var enveloping = SignEnveloping( b, "<root><data>value</data></root>" );
+        Break( enveloping, "SignatureValue not base64" );
+
+        var result = XmlDigSig.VerifyEnveloping( enveloping, b.Certificate );
+        Assert.False( result.IsValid );
+        Assert.NotNull( Assert.Single( result.Signatures ).Error );
+
+        var doc = Load( "<root><data>value</data></root>" );
+        var detached = XmlDigSig.Sign( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions() );
+        Break( detached, "unknown SignatureMethod" );
+
+        Assert.False( XmlDigSig.VerifyDetached( doc, detached, b.Certificate ) );
+        Assert.False( XmlDigSig.VerifyDetached( doc, detached ) );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public void CheckedSignatureHasNoError()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = SignEnveloped( b );
+
+        Assert.Null( Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures ).Error );
+
+        // Not valid, but well-formed: checked, so no error
+        signed.SelectSingleNode( "/root/data" )!.InnerText = "tampered";
+        var tampered = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+
+        Assert.False( tampered.IsValid );
+        Assert.Null( tampered.Error );
+    }
+
+
+    /// <summary>
+    /// XML-DSig allows a reference without URI: it is reported, not a crash.
+    /// </summary>
+    [Fact]
+    public void ReferenceWithoutUriIsReported()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = SignEnveloped( b );
+
+        ( (XmlElement) signed.SelectSingleNode( "//ds:Reference", XmlNs.Manager )! ).RemoveAttribute( "URI" );
+
+        var result = XmlDigSig.Verify( signed, b.Certificate );
+        var sig = Assert.Single( result.Signatures );
+
+        Assert.False( result.IsValid );
+        Assert.Equal( "", sig.RefUri );
+        Assert.Null( Assert.Single( sig.References ).Uri );
+
+        // The CLI serializes results as JSON
+        var json = System.Text.Json.JsonSerializer.Serialize( result );
+        Assert.Contains( "\"RefUri\":\"\"", json );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public void AllReferencesAreReported()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = XmlDigSig.Sign( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Profile = SignatureProfile.Xades132,
+            Certificate = b.Certificate,
+            PropertiesId = "props",
+        } );
+
+        var sig = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+
+        Assert.Equal( new string?[] { "", "#props" }, sig.References.Select( x => x.Uri ) );
+        Assert.All( sig.References, x => Assert.Equal( 32, Convert.FromBase64String( x.DigestValue ).Length ) );
+        Assert.Equal( "", sig.RefUri );
+    }
+
+
+    /// <summary>
+    /// Makes a signature malformed, the way untrusted input could be.
+    /// </summary>
+    private static void Break( XmlDocument signed, string malformation )
+    {
+        XmlElement Select( string xpath ) => (XmlElement) signed.SelectSingleNode( xpath, XmlNs.Manager )!;
+        void Remove( string xpath ) { var e = Select( xpath ); e.ParentNode!.RemoveChild( e ); }
+
+        switch ( malformation )
+        {
+            case "empty SignedInfo": Select( "//ds:SignedInfo" ).InnerXml = ""; break;
+            case "no SignatureValue": Remove( "//ds:SignatureValue" ); break;
+            case "SignatureValue not base64": Select( "//ds:SignatureValue" ).InnerText = "@@@"; break;
+            case "unknown SignatureMethod": Select( "//ds:SignatureMethod" ).SetAttribute( "Algorithm", "urn:unknown" ); break;
+            case "unknown transform": Select( "//ds:Transform" ).SetAttribute( "Algorithm", "urn:unknown" ); break;
+            case "DigestValue not base64": Select( "//ds:DigestValue" ).InnerText = "@@@"; break;
+            case "no DigestValue": Remove( "//ds:DigestValue" ); break;
+            case "certificate not base64": Select( "//ds:X509Certificate" ).InnerText = "@@@"; break;
+            case "certificate garbage": Select( "//ds:X509Certificate" ).InnerText = "AAAA"; break;
+
+            case "XPath canonicalization":
+                var c14n = Select( "//ds:CanonicalizationMethod" );
+                c14n.SetAttribute( "Algorithm", SignedXml.XmlDsigXPathTransformUrl );
+                var xpath = signed.CreateElement( "ds", "XPath", XmlNs.DigSig );
+                xpath.InnerText = "1";
+                c14n.AppendChild( xpath );
+                break;
+
+            case "ambiguous reference":
+                Select( "//ds:Reference" ).SetAttribute( "URI", "#twice" );
+                foreach ( var name in new[] { "a", "b" } )
+                {
+                    var e = signed.CreateElement( name );
+                    e.SetAttribute( "Id", "twice" );
+                    signed.DocumentElement!.AppendChild( e );
+                }
+                break;
+
+            default: throw new ArgumentOutOfRangeException( nameof( malformation ) );
+        }
+    }
+
+
     /// <summary />
     private XmlDocument SignEnveloping( Fixture.Bundle b, string xml )
     {

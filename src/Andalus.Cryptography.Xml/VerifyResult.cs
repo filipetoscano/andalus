@@ -58,23 +58,61 @@ public class VerifySignatureResult
     [JsonIgnore]
     public XmlElement? SignedObject { get; init; }
 
-    /// <summary />
-    public string RefUri
-    {
-        get
-        {
-            return this.SignatureElement
-                .SelectSingleNode( " ds:SignedInfo/ds:Reference/@URI ", XmlNs.Manager )!.Value ?? "";
-        }
-    }
+    /// <summary>
+    /// Why the signature could not be checked, when it is malformed: a missing
+    /// element, invalid base64, an unknown algorithm, and so on. <c>null</c>
+    /// when it could be checked, whether or not it is valid.
+    /// </summary>
+    public string? Error { get; init; }
 
-    /// <summary />
-    public string DigestValue
+    /// <summary>
+    /// <c>URI</c> of the first reference: <c>""</c> when it has none, or there
+    /// is no reference. See <see cref="References" /> to tell the two apart.
+    /// </summary>
+    public string RefUri => this.References.FirstOrDefault()?.Uri ?? "";
+
+    /// <summary>
+    /// Digest value of the first reference: <c>""</c> when it has none.
+    /// </summary>
+    public string DigestValue => this.References.FirstOrDefault()?.DigestValue ?? "";
+
+    /// <summary>
+    /// The references in <c>ds:SignedInfo</c>, as written in the signature.
+    /// </summary>
+    public IReadOnlyList<VerifyReferenceResult> References
     {
         get
         {
-            return this.SignatureElement
-                .SelectSingleNode( " ds:SignedInfo/ds:Reference/ds:DigestValue ", XmlNs.Manager )!.InnerText;
+            var references = new List<VerifyReferenceResult>();
+
+            foreach ( XmlElement reference in this.SignatureElement.SelectNodes( " ds:SignedInfo/ds:Reference ", XmlNs.Manager )! )
+            {
+                references.Add( new VerifyReferenceResult()
+                {
+                    Uri = reference.GetAttributeNode( "URI" )?.Value,
+                    DigestValue = reference.SelectSingleNode( " ds:DigestValue ", XmlNs.Manager )?.InnerText ?? "",
+                } );
+            }
+
+            return references;
         }
     }
+}
+
+
+/// <summary>
+/// A reference in a signature's <c>ds:SignedInfo</c>.
+/// </summary>
+public class VerifyReferenceResult
+{
+    /// <summary>
+    /// <c>URI</c> attribute: <c>null</c> when it is missing. Not the same as
+    /// <c>""</c>, which is the whole document.
+    /// </summary>
+    public required string? Uri { get; init; }
+
+    /// <summary>
+    /// Base64 digest value: <c>""</c> when it is missing.
+    /// </summary>
+    public required string DigestValue { get; init; }
 }
