@@ -6,12 +6,14 @@ using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Algorithm = Google.Cloud.Kms.V1.CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm;
+using ImportMethod = Google.Cloud.Kms.V1.ImportJob.Types.ImportMethod;
 
 namespace Andalus.Cryptography.GoogleKms;
 
 /// <summary />
-public class GoogleKmsCryptoProvider : ICryptoProvider
+public partial class GoogleKmsCryptoProvider : ICryptoProvider
 {
     private readonly KeyManagementServiceClient _kms;
     private readonly KeyRingName _keyRing;
@@ -23,27 +25,24 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
     /// </summary>
     private readonly ConcurrentDictionary<string, Algorithm> _algorithms = new();
 
-    /// <summary>
-    /// Import job reused across imports until it is about to expire, since
-    /// import jobs cannot be deleted.
-    /// </summary>
-    private ImportJob? _importJob;
-    private readonly SemaphoreSlim _importJobLock = new( 1, 1 );
+    /// <summary />
+    private readonly string? _importJobId;
 
     /// <summary />
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds( 500 );
 
-    /// <summary>
-    /// An import job is replaced this long before it expires, so that an
-    /// import never races the expiry.
-    /// </summary>
-    private static readonly TimeSpan ImportJobMargin = TimeSpan.FromHours( 1 );
-
 
     /// <summary />
+    /// <exception cref="ArgumentException">
+    /// <see cref="GoogleKmsCryptoProviderOptions.ImportJobId" /> is not a valid import job id.
+    /// </exception>
     public GoogleKmsCryptoProvider( GoogleKmsCryptoProviderOptions options )
     {
+        if ( options.ImportJobId != null && ImportJobIdPattern().IsMatch( options.ImportJobId ) == false )
+            throw new ArgumentException( $"Import job id '{options.ImportJobId}' is not valid: use 1 to 63 letters, digits, '_' or '-'.", nameof( options ) );
+
         _kms = options.KmsClient ?? KeyManagementServiceClient.Create();
+        _importJobId = options.ImportJobId;
 
         _keyRing = new KeyRingName(
             options.ProjectId,
@@ -132,10 +131,9 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
     /// <para>
     /// Creates an import-only HSM key named <see cref="KeyCreationOptions.KeyName" />,
     /// whose version <c>1</c> holds the imported material. The private key is
-    /// wrapped with <c>RSA_OAEP_3072_SHA256_AES_256</c>, using the public key of
-    /// an import job which the provider creates on first use and reuses until
-    /// it is about to expire. Import jobs cannot be deleted: they expire after
-    /// three days.
+    /// wrapped for the import job named by
+    /// <see cref="GoogleKmsCryptoProviderOptions.ImportJobId" />, with its
+    /// import method. The job is checked before the key is created.
     /// </para>
     /// <para>
     /// When the import fails after the key was created, the key is deleted (or
@@ -144,9 +142,14 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// The key pair is not of <see cref="KeyCreationOptions.KeyType" />, or its
-    /// two halves do not match.
+    /// The key pair is not of <see cref="KeyCreationOptions.KeyType" />, its
+    /// two halves do not match, or the import job's method cannot wrap it.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// No import job is configured, or it does not exist, has expired, or is
+    /// not an HSM import job.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The import job's method is not supported.</exception>
     /// <exception cref="CryptographicException">Google KMS rejected the key material.</exception>
     public async Task<KeyReference> ImportKeyPairAsync(
         KeyCreationOptions options,
@@ -164,7 +167,8 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 
         try
         {
-            var job = await GetImportJobAsync( cancellationToken ).ConfigureAwait( false );
+            // Checked before the key is created, so that a bad job does not use up the name
+            var job = await GetImportJobAsync( options.KeyType, cancellationToken ).ConfigureAwait( false );
 
             var keyName = new CryptoKeyName(
                 _keyRing.ProjectId,
@@ -183,7 +187,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
                     VersionTemplate = new CryptoKeyVersionTemplate()
                     {
                         Algorithm = algorithm,
-                        ProtectionLevel = job.ProtectionLevel,
+                        ProtectionLevel = ProtectionLevel.Hsm,
                     },
                     Labels = { options.Tags.ToDictionary( kv => kv.Key, kv => kv.Value ) },
                 },
@@ -196,13 +200,7 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 
             try
             {
-                byte[] wrappedKey;
-
-                using ( var wrappingKey = RSA.Create() )
-                {
-                    wrappingKey.ImportFromPem( job.PublicKey.Pem );
-                    wrappedKey = KeyWrapping.RsaAesKeyWrap( pkcs8, wrappingKey );
-                }
+                var wrappedKey = Wrap( job, pkcs8 );
 
                 version = await _kms.ImportCryptoKeyVersionAsync( new ImportCryptoKeyVersionRequest()
                 {
@@ -527,49 +525,91 @@ public class GoogleKmsCryptoProvider : ICryptoProvider
 
 
     /// <summary>
-    /// Returns an active import job, creating one when there is none or the
-    /// current one is about to expire.
+    /// Fetches the configured import job, and checks that it can wrap a key
+    /// of <paramref name="keyType" /> for an HSM key. Import jobs are never
+    /// created here.
     /// </summary>
-    private async Task<ImportJob> GetImportJobAsync( CancellationToken cancellationToken )
+    private async Task<ImportJob> GetImportJobAsync( KeyType keyType, CancellationToken cancellationToken )
     {
-        await _importJobLock.WaitAsync( cancellationToken ).ConfigureAwait( false );
+        if ( _importJobId == null )
+            throw new InvalidOperationException( $"Import needs {nameof( GoogleKmsCryptoProviderOptions )}.{nameof( GoogleKmsCryptoProviderOptions.ImportJobId )}: create an import job with 'gcloud kms import-jobs create', and set its id." );
+
+        var name = new ImportJobName( _keyRing.ProjectId, _keyRing.LocationId, _keyRing.KeyRingId, _importJobId );
+        ImportJob job;
 
         try
         {
-            if ( _importJob != null && _importJob.ExpireTime.ToDateTime() - DateTime.UtcNow > ImportJobMargin )
-                return _importJob;
-
-            _importJob = null;
-
-            var job = await _kms.CreateImportJobAsync( new CreateImportJobRequest()
-            {
-                ParentAsKeyRingName = _keyRing,
-                ImportJobId = $"andalus-{Guid.NewGuid():N}",
-                ImportJob = new ImportJob()
-                {
-                    ImportMethod = ImportJob.Types.ImportMethod.RsaOaep3072Sha256Aes256,
-                    ProtectionLevel = ProtectionLevel.Hsm,
-                },
-            }, cancellationToken.ToCallSettings() ).ConfigureAwait( false );
+            job = await _kms.GetImportJobAsync( name, cancellationToken.ToCallSettings() ).ConfigureAwait( false );
 
             // The wrapping key is generated in the HSM
             while ( job.State == ImportJob.Types.ImportJobState.PendingGeneration )
             {
                 await Task.Delay( PollInterval, cancellationToken ).ConfigureAwait( false );
-                job = await _kms.GetImportJobAsync( job.ImportJobName, cancellationToken.ToCallSettings() ).ConfigureAwait( false );
+                job = await _kms.GetImportJobAsync( name, cancellationToken.ToCallSettings() ).ConfigureAwait( false );
             }
-
-            if ( job.State != ImportJob.Types.ImportJobState.Active )
-                throw new InvalidOperationException( $"Google KMS import job '{job.Name}' is {job.State}, not active." );
-
-            _importJob = job;
-
-            return job;
         }
-        finally
+        catch ( RpcException ex ) when ( ex.StatusCode == StatusCode.NotFound )
         {
-            _importJobLock.Release();
+            throw new InvalidOperationException( $"Import job '{name}' does not exist.", ex );
         }
+
+        if ( job.State == ImportJob.Types.ImportJobState.Expired )
+            throw new InvalidOperationException( $"Import job '{name}' expired on {job.ExpireTime.ToDateTimeOffset():u}: create a new one, and set its id." );
+
+        if ( job.State != ImportJob.Types.ImportJobState.Active )
+            throw new InvalidOperationException( $"Import job '{name}' is {job.State}, not active." );
+
+        if ( job.ProtectionLevel != ProtectionLevel.Hsm )
+            throw new InvalidOperationException( $"Import job '{name}' has protection level {job.ProtectionLevel}: only HSM import jobs are supported." );
+
+        if ( _importMethods.TryGetValue( job.ImportMethod, out var method ) == false )
+            throw new NotSupportedException( $"Import job '{name}' uses import method {job.ImportMethod}, which is not supported." );
+
+        // RSA-OAEP alone cannot hold an RSA private key
+        if ( method.Aes == false && keyType.Family() != KeyFamily.Ecdsa )
+            throw new ArgumentException( $"Import job '{name}' uses {job.ImportMethod}, which cannot wrap {keyType} keys: use an RSA_OAEP_*_AES_256 import job.", "keyPair" );
+
+        return job;
+    }
+
+
+    /// <summary>
+    /// Import job id, as Google documents it (<c>CreateImportJobRequest.import_job_id</c>).
+    /// Ends with <c>\z</c>: <c>$</c> would also match before a trailing newline.
+    /// </summary>
+    [GeneratedRegex( @"^[a-zA-Z0-9_-]{1,63}\z" )]
+    private static partial Regex ImportJobIdPattern();
+
+
+    /// <summary>
+    /// Wrapping of each supported import method: the OAEP padding, and whether
+    /// an ephemeral AES key wraps the key material (<c>CKM_RSA_AES_KEY_WRAP</c>).
+    /// </summary>
+    private static readonly Dictionary<ImportMethod, (RSAEncryptionPadding Padding, bool Aes)> _importMethods = new()
+    {
+        [ ImportMethod.RsaOaep3072Sha1Aes256 ] = (RSAEncryptionPadding.OaepSHA1, true),
+        [ ImportMethod.RsaOaep4096Sha1Aes256 ] = (RSAEncryptionPadding.OaepSHA1, true),
+        [ ImportMethod.RsaOaep3072Sha256Aes256 ] = (RSAEncryptionPadding.OaepSHA256, true),
+        [ ImportMethod.RsaOaep4096Sha256Aes256 ] = (RSAEncryptionPadding.OaepSHA256, true),
+        [ ImportMethod.RsaOaep3072Sha256 ] = (RSAEncryptionPadding.OaepSHA256, false),
+        [ ImportMethod.RsaOaep4096Sha256 ] = (RSAEncryptionPadding.OaepSHA256, false),
+    };
+
+
+    /// <summary>
+    /// Wraps PKCS#8 key material with the public key of <paramref name="job" />,
+    /// as its import method requires.
+    /// </summary>
+    private static byte[] Wrap( ImportJob job, byte[] pkcs8 )
+    {
+        var (padding, aes) = _importMethods[ job.ImportMethod ];
+
+        using var wrappingKey = RSA.Create();
+        wrappingKey.ImportFromPem( job.PublicKey.Pem );
+
+        return aes == true
+            ? KeyWrapping.RsaAesKeyWrap( pkcs8, wrappingKey, padding )
+            : wrappingKey.Encrypt( pkcs8, padding );
     }
 
 

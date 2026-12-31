@@ -49,16 +49,36 @@ Import and removal
 -------------------------------------------------------------------------------
 
 `ImportKeyPairAsync` creates an import-only HSM key named `KeyName`, whose
-version `1` holds the imported material:
+version `1` holds the imported material. The private key is wrapped for an
+import job, which must be created beforehand and named in `ImportJobId`:
+without it, import is not permitted.
 
-* The private key is wrapped with `RSA_OAEP_3072_SHA256_AES_256`, using the
-  public key of an import job in the same key ring. The provider creates the
-  job on first use and reuses it until an hour before it expires (jobs last
-  three days). Import jobs cannot be deleted, so expired jobs stay listed in the
-  key ring.
-* The key pair is checked before anything is created: its type must match
-  `KeyType`, and its public key must belong to its private key. After the
-  import, the public key served by Google must match too.
+```bash
+gcloud kms import-jobs create andalus-202612311200 \
+    --location LOCATION --keyring KEY_RING \
+    --import-method rsa-oaep-3072-sha256-aes-256 --protection-level hsm
+```
+
+```csharp
+var provider = new GoogleKmsCryptoProvider( new GoogleKmsCryptoProviderOptions()
+{
+    ProjectId = "my-project",
+    LocationId = "europe-west1",
+    KeyRingId = "my-keyring",
+    ImportJobId = "andalus-202612311200",
+} );
+```
+
+* The provider never creates import jobs. A job expires three days after its
+  creation, and its id can never be used again in the key ring: import within
+  that window, or create a new job and change `ImportJobId`.
+* The job must be in the provider's key ring, with HSM protection. Every
+  import method can be used: the `rsa-oaep-*-aes-256` ones for any key, and
+  `rsa-oaep-3072-sha256` and `rsa-oaep-4096-sha256` for EC keys only.
+* Everything is checked before the key is created: the job (it must exist and
+  be active), and the key pair (its type must match `KeyType`, and its public
+  key must belong to its private key). After the import, the public key served
+  by Google must match too.
 * If the import fails after the key is created, the key is deleted (or, for
   material already imported, its version destroyed) on a best-effort basis.
 
@@ -72,8 +92,10 @@ remain.
 
 Permissions:
 
-* Import: `roles/cloudkms.importer` (import jobs and `ImportCryptoKeyVersion`),
-  plus `cloudkms.cryptoKeys.create`, which that role lacks.
+* Import: `roles/cloudkms.importer` (using import jobs and
+  `ImportCryptoKeyVersion`), plus `cloudkms.cryptoKeys.create`, which that role
+  lacks. Creating import jobs (`cloudkms.importJobs.create`) is only needed by
+  whoever runs `gcloud kms import-jobs create`.
 * Removal: `cloudkms.cryptoKeyVersions.destroy`.
 * Clean-up after a failed import: `cloudkms.cryptoKeyVersions.delete` and
   `cloudkms.cryptoKeys.delete`. Without them the clean-up is skipped silently.

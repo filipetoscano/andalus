@@ -25,4 +25,17 @@ public sealed class GoogleKmsCryptoProviderOptions
     /// is created using Application Default Credentials (ADC).
     /// </summary>
     public KeyManagementServiceClient? KmsClient { get; init; }
+
+    /// <summary>
+    /// Id of the import job which <see cref="GoogleKmsCryptoProvider.ImportKeyPairAsync" />
+    /// wraps keys for, in the provider's key ring. When <c>null</c>, import is
+    /// not permitted.
+    /// </summary>
+    /// <remarks>
+    /// The job must already exist, with HSM protection: for instance from
+    /// <c>gcloud kms import-jobs create</c>. The provider never creates one.
+    /// An import job expires three days after its creation, and its id can
+    /// never be used again in the key ring.
+    /// </remarks>
+    public string? ImportJobId { get; init; }
 }

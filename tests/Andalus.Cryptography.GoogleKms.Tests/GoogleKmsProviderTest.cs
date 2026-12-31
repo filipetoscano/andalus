@@ -13,6 +13,8 @@ using Org.BouncyCastle.Security;
 using System.Security.Cryptography;
 using Algorithm = Google.Cloud.Kms.V1.CryptoKeyVersion.Types.CryptoKeyVersionAlgorithm;
 using Empty = Google.Protobuf.WellKnownTypes.Empty;
+using ImportJobState = Google.Cloud.Kms.V1.ImportJob.Types.ImportJobState;
+using ImportMethod = Google.Cloud.Kms.V1.ImportJob.Types.ImportMethod;
 using Timestamp = Google.Protobuf.WellKnownTypes.Timestamp;
 using VersionState = Google.Cloud.Kms.V1.CryptoKeyVersion.Types.CryptoKeyVersionState;
 
@@ -24,6 +26,9 @@ namespace Andalus.Cryptography.GoogleKms.Tests;
 public class GoogleKmsProviderTest
 {
     private const string VersionName = "projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1";
+
+    /// <summary>Import job which <see cref="Create" /> adds and configures.</summary>
+    private const string JobId = "andalus-job";
 
 
     /// <summary />
@@ -324,10 +329,6 @@ public class GoogleKmsProviderTest
             Tags = { [ "env" ] = "test" },
         }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
 
-        var job = Assert.Single( kms.ImportJobs );
-        Assert.Equal( ImportJob.Types.ImportMethod.RsaOaep3072Sha256Aes256, job.ImportJob.ImportMethod );
-        Assert.Equal( ProtectionLevel.Hsm, job.ImportJob.ProtectionLevel );
-
         var created = kms.Created!;
         Assert.Equal( "imp", created.CryptoKeyId );
         Assert.True( created.SkipInitialVersionCreation );
@@ -338,7 +339,7 @@ public class GoogleKmsProviderTest
 
         var import = Assert.Single( kms.Imports );
         Assert.Equal( "projects/p/locations/l/keyRings/r/cryptoKeys/imp", import.Parent );
-        Assert.EndsWith( job.ImportJobId, import.ImportJob );
+        Assert.Equal( $"projects/p/locations/l/keyRings/r/importJobs/{JobId}", import.ImportJob );
     }
 
 
@@ -354,40 +355,112 @@ public class GoogleKmsProviderTest
 
         var key = await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
 
-        Assert.Equal( 1, kms.GetImportJobCalls );
+        Assert.Equal( 2, kms.GetImportJobCalls );
         Assert.Equal( 2, kms.GetVersionCalls );
         Assert.EndsWith( "/cryptoKeyVersions/1", key.KeyId );
     }
 
 
-    /// <summary />
-    [Fact]
-    public async Task ImportReusesActiveJob()
+    /// <summary>
+    /// Every supported import method: the fake unwraps as that method says.
+    /// </summary>
+    [Theory]
+    [InlineData( ImportMethod.RsaOaep3072Sha1Aes256, KeyType.EcdsaP256 )]
+    [InlineData( ImportMethod.RsaOaep3072Sha1Aes256, KeyType.Rsa2048 )]
+    [InlineData( ImportMethod.RsaOaep4096Sha1Aes256, KeyType.EcdsaP256 )]
+    [InlineData( ImportMethod.RsaOaep4096Sha1Aes256, KeyType.Rsa2048 )]
+    [InlineData( ImportMethod.RsaOaep3072Sha256Aes256, KeyType.EcdsaP256 )]
+    [InlineData( ImportMethod.RsaOaep3072Sha256Aes256, KeyType.Rsa2048 )]
+    [InlineData( ImportMethod.RsaOaep4096Sha256Aes256, KeyType.EcdsaP256 )]
+    [InlineData( ImportMethod.RsaOaep4096Sha256Aes256, KeyType.Rsa2048 )]
+    [InlineData( ImportMethod.RsaOaep3072Sha256, KeyType.EcdsaP256 )]
+    [InlineData( ImportMethod.RsaOaep3072Sha256, KeyType.EcdsaP384 )]
+    [InlineData( ImportMethod.RsaOaep4096Sha256, KeyType.EcdsaP384 )]
+    public async Task ImportWithEachMethod( ImportMethod method, KeyType keyType )
     {
         var ct = TestContext.Current.CancellationToken;
-        var (p, kms) = Create();
+        var (p, kms) = Create( importJobId: "job" );
+        kms.AddImportJob( "job", method );
+        var keyPair = KeyPair.CreateKey( keyType );
 
-        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "a", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
-        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "b", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+        var key = await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = keyType }, keyPair, ct );
 
-        Assert.Single( kms.ImportJobs );
-        Assert.Equal( kms.Imports[ 0 ].ImportJob, kms.Imports[ 1 ].ImportJob );
+        Assert.Equal( keyPair.GetPublicKeyBytes(), await p.GetPublicKeyAsync( key, ct ) );
+    }
+
+
+    /// <summary>
+    /// RSA-OAEP alone cannot hold an RSA private key: rejected before the key
+    /// is created.
+    /// </summary>
+    [Fact]
+    public async Task DirectMethodRejectsRsaKey()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create( importJobId: "job" );
+        kms.AddImportJob( "job", ImportMethod.RsaOaep3072Sha256 );
+
+        await Assert.ThrowsAsync<ArgumentException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.Rsa2048 }, KeyPair.CreateKey( KeyType.Rsa2048 ), ct ) );
+
+        Assert.Null( kms.Created );
     }
 
 
     /// <summary />
     [Fact]
-    public async Task ImportReplacesExpiringJob()
+    public async Task ImportNeedsImportJobId()
     {
         var ct = TestContext.Current.CancellationToken;
-        var (p, kms) = Create();
-        kms.JobLifetime = TimeSpan.FromMinutes( 30 );
+        var (p, kms) = Create( importJobId: null );
 
-        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "a", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
-        await p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "b", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct );
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
 
-        Assert.Equal( 2, kms.ImportJobs.Count );
-        Assert.NotEqual( kms.Imports[ 0 ].ImportJob, kms.Imports[ 1 ].ImportJob );
+        Assert.Contains( nameof( GoogleKmsCryptoProviderOptions.ImportJobId ), ex.Message );
+        Assert.Equal( 0, kms.GetImportJobCalls );
+        Assert.Null( kms.Created );
+    }
+
+
+    /// <summary>
+    /// A job which is missing, expired, not HSM, or uses an unknown method is
+    /// rejected before the key is created: a failed import uses up the name.
+    /// </summary>
+    [Theory]
+    [InlineData( "missing" )]
+    [InlineData( "expired" )]
+    [InlineData( "software" )]
+    [InlineData( "method" )]
+    public async Task UnusableImportJobIsRejected( string problem )
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kms) = Create( importJobId: "job" );
+
+        if ( problem == "expired" )
+            kms.AddImportJob( "job", state: ImportJobState.Expired );
+        else if ( problem == "software" )
+            kms.AddImportJob( "job", protection: ProtectionLevel.Software );
+        else if ( problem == "method" )
+            kms.AddImportJob( "job", method: ImportMethod.Unspecified );
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
+
+        Assert.IsType( problem == "method" ? typeof( NotSupportedException ) : typeof( InvalidOperationException ), ex );
+        Assert.Contains( "importJobs/job", ex.Message );
+        Assert.Contains( problem switch { "missing" => "does not exist", "expired" => "expired on", "software" => "Software", _ => "Unspecified" }, ex.Message );
+        Assert.Null( kms.Created );
+    }
+
+
+    /// <summary />
+    [Theory]
+    [InlineData( "" )]
+    [InlineData( "has space" )]
+    [InlineData( "andalus-job\n" )]
+    [InlineData( "projects/p/locations/l/keyRings/r/importJobs/job" )]
+    [InlineData( "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" )]
+    public void InvalidImportJobIdIsRejected( string id )
+    {
+        Assert.Throws<ArgumentException>( () => Create( importJobId: id ) );
     }
 
 
@@ -447,7 +520,7 @@ public class GoogleKmsProviderTest
         await Assert.ThrowsAsync<ArgumentException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.EcdsaP256 }, keyPair, ct ) );
         await Assert.ThrowsAsync<ArgumentException>( () => p.ImportKeyPairAsync( new KeyCreationOptions() { KeyName = "imp", KeyType = KeyType.Rsa2048 }, KeyPair.CreateKey( KeyType.EcdsaP256 ), ct ) );
 
-        Assert.Empty( kms.ImportJobs );
+        Assert.Equal( 0, kms.GetImportJobCalls );
         Assert.Null( kms.Created );
     }
 
@@ -522,9 +595,10 @@ public class GoogleKmsProviderTest
 
 
     /// <summary />
-    private static (ICryptoProvider Provider, FakeKms Kms) Create( Algorithm algorithm = Algorithm.Unspecified )
+    private static (ICryptoProvider Provider, FakeKms Kms) Create( Algorithm algorithm = Algorithm.Unspecified, string? importJobId = JobId )
     {
         var kms = new FakeKms() { Algorithm = algorithm };
+        kms.AddImportJob( JobId );
 
         var p = new GoogleKmsCryptoProvider( new GoogleKmsCryptoProviderOptions()
         {
@@ -532,6 +606,7 @@ public class GoogleKmsProviderTest
             LocationId = "l",
             KeyRingId = "r",
             KmsClient = kms,
+            ImportJobId = importJobId,
         } );
 
         return (p, kms);
@@ -543,15 +618,14 @@ public class GoogleKmsProviderTest
     /// </summary>
     private sealed class FakeKms : KeyManagementServiceClient
     {
-        /// <summary>Imported material is unwrapped with this key, as Google does.</summary>
-        private static readonly RSA WrappingKey = RSA.Create( 3072 );
+        /// <summary>Wrapping keys by size, shared: RSA-4096 keys are slow to generate.</summary>
+        private static readonly Lazy<RSA> WrappingKey3072 = new( () => RSA.Create( 3072 ) );
+        private static readonly Lazy<RSA> WrappingKey4096 = new( () => RSA.Create( 4096 ) );
 
         public const string FailureReason = "Key material is malformed";
 
         /// <summary>Number of polls which report the import job as still generating.</summary>
         public int JobPendingPolls { get; set; }
-
-        public TimeSpan JobLifetime { get; set; } = TimeSpan.FromDays( 3 );
 
         /// <summary>
         /// States reported by the import call and then by version polls, before
@@ -564,7 +638,8 @@ public class GoogleKmsProviderTest
 
         public int GetImportJobCalls { get; private set; }
 
-        public List<CreateImportJobRequest> ImportJobs { get; } = new();
+        /// <summary>Import jobs, by resource name.</summary>
+        public Dictionary<string, ImportJob> ImportJobs { get; } = new();
 
         public List<ImportCryptoKeyVersionRequest> Imports { get; } = new();
 
@@ -630,19 +705,27 @@ public class GoogleKmsProviderTest
         }
 
 
-        public override Task<ImportJob> CreateImportJobAsync( CreateImportJobRequest request, CallSettings? callSettings = null )
+        /// <summary>
+        /// Adds an import job in the fake key ring; by default one the
+        /// provider can use.
+        /// </summary>
+        public void AddImportJob(
+            string id,
+            ImportMethod method = ImportMethod.RsaOaep3072Sha256Aes256,
+            ProtectionLevel protection = ProtectionLevel.Hsm,
+            ImportJobState state = ImportJobState.Active )
         {
-            this.ImportJobs.Add( request );
+            var name = $"projects/p/locations/l/keyRings/r/importJobs/{id}";
 
-            var job = request.ImportJob.Clone();
-            job.Name = $"{request.Parent}/importJobs/{request.ImportJobId}";
-            job.ExpireTime = Timestamp.FromDateTime( DateTime.UtcNow + this.JobLifetime );
-            job.State = this.JobPendingPolls > 0 ? ImportJob.Types.ImportJobState.PendingGeneration : ImportJob.Types.ImportJobState.Active;
-
-            if ( job.State == ImportJob.Types.ImportJobState.Active )
-                job.PublicKey = new ImportJob.Types.WrappingPublicKey() { Pem = WrappingKey.ExportSubjectPublicKeyInfoPem() };
-
-            return Task.FromResult( job );
+            this.ImportJobs[ name ] = new ImportJob()
+            {
+                Name = name,
+                ImportMethod = method,
+                ProtectionLevel = protection,
+                State = state,
+                ExpireTime = Timestamp.FromDateTime( state == ImportJobState.Expired ? DateTime.UtcNow.AddHours( -1 ) : DateTime.UtcNow.AddDays( 3 ) ),
+                PublicKey = new ImportJob.Types.WrappingPublicKey() { Pem = WrappingKeyFor( method ).ExportSubjectPublicKeyInfoPem() },
+            };
         }
 
 
@@ -650,18 +733,15 @@ public class GoogleKmsProviderTest
         {
             this.GetImportJobCalls++;
 
-            var job = this.ImportJobs.Last().ImportJob.Clone();
-            job.Name = request.Name;
-            job.ExpireTime = Timestamp.FromDateTime( DateTime.UtcNow + this.JobLifetime );
+            if ( this.ImportJobs.TryGetValue( request.Name, out var stored ) == false )
+                throw new RpcException( new Status( StatusCode.NotFound, $"{request.Name} not found" ) );
 
-            if ( this.GetImportJobCalls < this.JobPendingPolls )
+            var job = stored.Clone();
+
+            if ( this.GetImportJobCalls <= this.JobPendingPolls )
             {
-                job.State = ImportJob.Types.ImportJobState.PendingGeneration;
-            }
-            else
-            {
-                job.State = ImportJob.Types.ImportJobState.Active;
-                job.PublicKey = new ImportJob.Types.WrappingPublicKey() { Pem = WrappingKey.ExportSubjectPublicKeyInfoPem() };
+                job.State = ImportJobState.PendingGeneration;
+                job.PublicKey = null;
             }
 
             return Task.FromResult( job );
@@ -669,19 +749,33 @@ public class GoogleKmsProviderTest
 
 
         /// <summary>
-        /// Unwraps RSA_OAEP_3072_SHA256_AES_256: [RSA-OAEP(AES key)][AES-KWP(PKCS#8)].
+        /// Unwraps as the job's import method says: [RSA-OAEP(AES key)][AES-KWP(PKCS#8)]
+        /// for the *_AES_256 methods, RSA-OAEP(PKCS#8) for the others.
         /// </summary>
         public override Task<CryptoKeyVersion> ImportCryptoKeyVersionAsync( ImportCryptoKeyVersionRequest request, CallSettings? callSettings = null )
         {
             this.Imports.Add( request );
 
+            var method = this.ImportJobs[ request.ImportJob ].ImportMethod;
+            var wrappingKey = WrappingKeyFor( method );
+            var padding = method.ToString().Contains( "Sha1", StringComparison.Ordinal ) ? RSAEncryptionPadding.OaepSHA1 : RSAEncryptionPadding.OaepSHA256;
             var wrapped = request.WrappedKey.ToByteArray();
-            var size = WrappingKey.KeySize / 8;
-            var aesKey = WrappingKey.Decrypt( wrapped[ ..size ], RSAEncryptionPadding.OaepSHA256 );
+            byte[] pkcs8;
 
-            var engine = new AesWrapPadEngine();
-            engine.Init( false, new KeyParameter( aesKey ) );
-            var pkcs8 = engine.Unwrap( wrapped, size, wrapped.Length - size );
+            if ( method.ToString().EndsWith( "Aes256", StringComparison.Ordinal ) == true )
+            {
+                var size = wrappingKey.KeySize / 8;
+                var aesKey = wrappingKey.Decrypt( wrapped[ ..size ], padding );
+
+                var engine = new AesWrapPadEngine();
+                engine.Init( false, new KeyParameter( aesKey ) );
+                pkcs8 = engine.Unwrap( wrapped, size, wrapped.Length - size );
+            }
+            else
+            {
+                pkcs8 = wrappingKey.Decrypt( wrapped, padding );
+            }
+
 
             AsymmetricAlgorithm key = request.Algorithm.ToString().StartsWith( "Ec", StringComparison.Ordinal ) ? ECDsa.Create() : RSA.Create();
             key.ImportPkcs8PrivateKey( pkcs8, out _ );
@@ -746,6 +840,12 @@ public class GoogleKmsProviderTest
                 Name = request.Name,
                 Signature = ByteString.CopyFrom( signature ),
             } );
+        }
+
+
+        private static RSA WrappingKeyFor( ImportMethod method )
+        {
+            return method.ToString().Contains( "4096", StringComparison.Ordinal ) ? WrappingKey4096.Value : WrappingKey3072.Value;
         }
 
 
