@@ -1,4 +1,4 @@
-using System.Formats.Asn1;
+﻿using System.Formats.Asn1;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -6,7 +6,12 @@ using System.Xml;
 
 namespace Andalus.Cryptography.Xml;
 
-/// <summary />
+/// <summary>
+/// XAdES 1.3.2, EN 319 132-1
+/// </summary>
+/// <remarks>
+/// Uses <code>xades:SigningCertificateV2</code>.
+/// </remarks>
 public class Xades141
 {
     /// <summary />
@@ -36,7 +41,7 @@ public class Xades141
         elem.SelectSingleNode( " //x132:SignedProperties/@Id ", XmlNs.Manager )!.Value = id;
         elem.SelectSingleNode( " //x132:SigningTime ", XmlNs.Manager )!.InnerText = XmlConvert.ToString( DateTime.UtcNow, XmlDateTimeSerializationMode.Utc );
         elem.SelectSingleNode( " //ds:DigestValue ", XmlNs.Manager )!.InnerText = Convert.ToBase64String( digestBytes );
-        elem.SelectSingleNode( " //x141:IssuerSerialV2 ", XmlNs.Manager )!.InnerText = issuerSerialV2;
+        elem.SelectSingleNode( " //x132:IssuerSerialV2 ", XmlNs.Manager )!.InnerText = issuerSerialV2;
 
         return elem;
     }

@@ -280,13 +280,27 @@ public class XmlDigSig
             }
         }
 
+
+        /*
+         * XAdES: the signed properties must identify the certificate which
+         * verified the signature.
+         */
+        string? error = null;
+
+        if ( isValid == true )
+        {
+            error = XadesVerifier.Check( signedXml, document, signatureElement, signer );
+            isValid = error == null;
+        }
+
         return new VerifySignatureResult()
         {
             Id = signatureElement.GetAttribute( "Id" ),
             IsValid = isValid,
             SignatureElement = signatureElement,
             Certificate = isValid == true ? signer : null,
-            SignedObject = signedObject,
+            SignedObject = isValid == true ? signedObject : null,
+            Error = error,
         };
     }
 
@@ -599,7 +613,7 @@ public class XmlDigSig
 
         var xadesRef = new Reference( "#" + signedPropsId )
         {
-            Type = "http://uri.etsi.org/01903#SignedProperties",
+            Type = XadesVerifier.SignedPropertiesType,
             DigestMethod = ToDigestMethod( hashAlgorithm ),
         };
 

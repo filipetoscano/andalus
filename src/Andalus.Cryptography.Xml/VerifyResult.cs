@@ -59,9 +59,10 @@ public class VerifySignatureResult
     public XmlElement? SignedObject { get; init; }
 
     /// <summary>
-    /// Why the signature could not be checked, when it is malformed: a missing
-    /// element, invalid base64, an unknown algorithm, and so on. <c>null</c>
-    /// when it could be checked, whether or not it is valid.
+    /// Why the signature is not valid, beyond a signature value or digest which
+    /// does not match: a malformed signature (a missing element, invalid base64,
+    /// an unknown algorithm, and so on), or XAdES properties which do not match
+    /// it. <c>null</c> otherwise.
     /// </summary>
     public string? Error { get; init; }
 

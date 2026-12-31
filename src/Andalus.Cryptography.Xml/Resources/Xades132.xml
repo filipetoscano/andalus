@@ -1,4 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8" ?>
+<!-- xmlns="" must stay: when verifying, the properties are inside ds:Signature,
+     whose default namespace inclusive C14N would add to their digest, but not
+     when signing. The digests would then differ. -->
 <xades:QualifyingProperties xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns="">
   <xades:SignedProperties Id="{Id}">
     <xades:SignedSignatureProperties>

@@ -6,7 +6,12 @@ using System.Xml;
 
 namespace Andalus.Cryptography.Xml;
 
-/// <summary />
+/// <summary>
+/// XAdES 1.3.2, TS 101 903 V1.3.2
+/// </summary>
+/// <remarks>
+/// Uses <code>xades:SigningCertificate</code>.
+/// </remarks>
 public class Xades132
 {
     /// <summary />

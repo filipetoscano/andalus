@@ -165,8 +165,14 @@ public class Xades141Tests
 
         Assert.NotNull( sp!.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningTime", XmlNs.Manager ) );
 
-        // V2 elements are in x141 namespace
-        Assert.NotNull( sp.SelectSingleNode( "x132:SignedSignatureProperties/x141:SigningCertificateV2", XmlNs.Manager ) );
-        Assert.NotNull( sp.SelectSingleNode( "x132:SignedSignatureProperties/x141:SigningCertificateV2/x141:Cert/x141:IssuerSerialV2", XmlNs.Manager ) );
+        // SigningCertificateV2 is in the x132 namespace, as the ETSI schema defines it
+        var cert = sp.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningCertificateV2/x132:Cert", XmlNs.Manager );
+        Assert.NotNull( cert );
+        Assert.NotNull( cert!.SelectSingleNode( "x132:CertDigest/ds:DigestMethod", XmlNs.Manager ) );
+        Assert.NotNull( cert.SelectSingleNode( "x132:CertDigest/ds:DigestValue", XmlNs.Manager ) );
+        Assert.NotNull( cert.SelectSingleNode( "x132:IssuerSerialV2", XmlNs.Manager ) );
+
+        // The x141 namespace defines none of the signed properties
+        Assert.Null( sp.SelectSingleNode( "//x141:*", XmlNs.Manager ) );
     }
 }
