@@ -30,4 +30,8 @@ Verifying
 * **Enveloping content**: read it from `VerifySignatureResult.SignedObject`
   only. Other elements of the document, including other `ds:Object` elements,
   are not signed.
-* XAdES properties are not checked: only the XML signature itself.
+* **XAdES**: the signed `xades:SigningCertificate` (TS 101 903) or
+  `xades:SigningCertificateV2` (EN 319 132-1) must identify the certificate
+  which verified the signature, by its digest; when they do not,
+  `VerifySignatureResult.Error` says why. `SigningTime` and other properties
+  are not checked.

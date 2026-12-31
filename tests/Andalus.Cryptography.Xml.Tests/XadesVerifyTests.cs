@@ -29,12 +29,12 @@ public class XadesVerifyTests
 
     /// <summary />
     [Theory]
-    [InlineData( SignatureProfile.Xades132, SignatureType.Enveloped )]
-    [InlineData( SignatureProfile.Xades132, SignatureType.Enveloping )]
-    [InlineData( SignatureProfile.Xades132, SignatureType.Detached )]
-    [InlineData( SignatureProfile.Xades141, SignatureType.Enveloped )]
-    [InlineData( SignatureProfile.Xades141, SignatureType.Enveloping )]
-    [InlineData( SignatureProfile.Xades141, SignatureType.Detached )]
+    [InlineData( SignatureProfile.XadesTs101_903, SignatureType.Enveloped )]
+    [InlineData( SignatureProfile.XadesTs101_903, SignatureType.Enveloping )]
+    [InlineData( SignatureProfile.XadesTs101_903, SignatureType.Detached )]
+    [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Enveloped )]
+    [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Enveloping )]
+    [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Detached )]
     public void SigningCertificateIsValid( SignatureProfile profile, SignatureType signatureType )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
@@ -60,12 +60,12 @@ public class XadesVerifyTests
     /// which the signer signed.
     /// </summary>
     [Theory]
-    [InlineData( SignatureProfile.Xades132, SignatureType.Enveloped )]
-    [InlineData( SignatureProfile.Xades132, SignatureType.Enveloping )]
-    [InlineData( SignatureProfile.Xades132, SignatureType.Detached )]
-    [InlineData( SignatureProfile.Xades141, SignatureType.Enveloped )]
-    [InlineData( SignatureProfile.Xades141, SignatureType.Enveloping )]
-    [InlineData( SignatureProfile.Xades141, SignatureType.Detached )]
+    [InlineData( SignatureProfile.XadesTs101_903, SignatureType.Enveloped )]
+    [InlineData( SignatureProfile.XadesTs101_903, SignatureType.Enveloping )]
+    [InlineData( SignatureProfile.XadesTs101_903, SignatureType.Detached )]
+    [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Enveloped )]
+    [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Enveloping )]
+    [InlineData( SignatureProfile.XadesEn319_132, SignatureType.Detached )]
     public async Task OtherCertificateWithSameKeyIsNotValid( SignatureProfile profile, SignatureType signatureType )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
@@ -95,7 +95,7 @@ public class XadesVerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
         var other = await OtherCertificateAsync( b );
 
-        var (_, xades) = Sign( b, b.Certificate, SignatureProfile.Xades132, SignatureType.Enveloped );
+        var (_, xades) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
         SubstituteKeyInfo( xades, other );
 
         var result = Assert.Single( XmlDigSig.Verify( xades ).Signatures );
@@ -129,7 +129,7 @@ public class XadesVerifyTests
     public void StrippedPropertiesAreNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.Xades132, SignatureType.Enveloped );
+        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
         var obj = signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", XmlNs.Manager )!;
         obj.ParentNode!.RemoveChild( obj );
@@ -146,7 +146,7 @@ public class XadesVerifyTests
     public void PropertiesOfOtherSignatureAreNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.Xades132, SignatureType.Enveloped );
+        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
         ( (XmlElement) signed.SelectSingleNode( "//x132:QualifyingProperties", XmlNs.Manager )! ).SetAttribute( "Target", "#other" );
 
@@ -161,7 +161,7 @@ public class XadesVerifyTests
     public void SecondQualifyingPropertiesIsNotValid()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
-        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.Xades132, SignatureType.Enveloped );
+        var (_, signed) = Sign( b, b.Certificate, SignatureProfile.XadesTs101_903, SignatureType.Enveloped );
 
         // Enveloped: the whole ds:Signature is outside what the signature signs
         var obj = (XmlElement) signed.SelectSingleNode( "//ds:Object[x132:QualifyingProperties]", XmlNs.Manager )!;
@@ -380,7 +380,7 @@ public class XadesVerifyTests
         content.AddTransform( new XmlDsigExcC14NTransform() );
         signedXml.AddReference( content );
 
-        var qualifying = Xades132.BuildXadesObject( new XmlDocument() { PreserveWhitespace = true }, certificate, "props" );
+        var qualifying = XadesTs101903.BuildXadesObject( new XmlDocument() { PreserveWhitespace = true }, certificate, "props" );
         qualifying.SetAttribute( "Target", "#sig" );
 
         if ( signingCertificates != null )
@@ -461,7 +461,7 @@ public class XadesVerifyTests
     /// </summary>
     private static string IssuerSerialV2( X509Certificate2 certificate )
     {
-        var elem = Xades141.BuildXadesObject( new XmlDocument() { PreserveWhitespace = true }, certificate, null );
+        var elem = XadesEn319132.BuildXadesObject( new XmlDocument() { PreserveWhitespace = true }, certificate, null );
         return elem.SelectSingleNode( "//x132:IssuerSerialV2", XmlNs.Manager )!.InnerText;
     }
 

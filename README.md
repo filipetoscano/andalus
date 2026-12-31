@@ -26,7 +26,7 @@ Packages
 | `Andalus.Cryptography.Pkcs11`     |       | Any [PKCS#11](https://docs.oasis-open.org/pkcs11/) token (e.g. Thales CADP)
 | `Andalus.Cryptography.BouncyHsm`  |       | [BouncyHsm](https://github.com/harrison314/BouncyHsm), an HSM simulator for development and tests
 | `Andalus.Cryptography.ThalesCadp` |       | [Thales CADP](https://cpl.thalesgroup.com/encryption/application-data-protection) for C, keys in CipherTrust Manager
-| `Andalus.Cryptography.Xml`        | ✓     | XML-DSig and XAdES 1.3.2 / 1.4.1: enveloped, enveloping, detached
+| `Andalus.Cryptography.Xml`        | ✓     | XML-DSig and XAdES (TS 101 903, EN 319 132-1): enveloped, enveloping, detached
 
 Each package has its own README, with configuration and behaviour details.
 

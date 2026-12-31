@@ -7,12 +7,12 @@ using System.Xml;
 namespace Andalus.Cryptography.Xml;
 
 /// <summary>
-/// XAdES 1.3.2, EN 319 132-1
+/// XAdES, ETSI EN 319 132-1
 /// </summary>
 /// <remarks>
-/// Uses <code>xades:SigningCertificateV2</code>.
+/// Uses <c>xades:SigningCertificateV2</c>.
 /// </remarks>
-public class Xades141
+public class XadesEn319132
 {
     /// <summary />
     public static XmlElement BuildXadesObject(
@@ -75,7 +75,7 @@ public class Xades141
     /// <summary />
     private static Lazy<XmlElement> _fragment = new Lazy<XmlElement>( () =>
     {
-        using var resx = typeof( Xades141 ).Assembly.GetManifestResourceStream( "Andalus.Cryptography.Xml.Resources.Xades141.xml" );
+        using var resx = typeof( XadesEn319132 ).Assembly.GetManifestResourceStream( "Andalus.Cryptography.Xml.Resources.XadesEn319132.xml" );
 
         var doc = new XmlDocument();
         doc.Load( resx! );

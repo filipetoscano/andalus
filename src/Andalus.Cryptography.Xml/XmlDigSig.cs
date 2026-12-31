@@ -439,7 +439,7 @@ public class XmlDigSig
         var docRef = CreateReference( "", options, enveloped: true );
         signedXml.AddReference( docRef );
 
-        if ( options.Profile is SignatureProfile.Xades132 or SignatureProfile.Xades141 )
+        if ( options.Profile is SignatureProfile.XadesTs101_903 or SignatureProfile.XadesEn319_132 )
             AddXadesReference( signedXml, hashAlgorithm, options );
 
 
@@ -486,7 +486,7 @@ public class XmlDigSig
         var objRef = CreateReference( $"#{objectId}", options );
         signedXml.AddReference( objRef );
 
-        if ( options.Profile is SignatureProfile.Xades132 or SignatureProfile.Xades141 )
+        if ( options.Profile is SignatureProfile.XadesTs101_903 or SignatureProfile.XadesEn319_132 )
             AddXadesReference( signedXml, hashAlgorithm, options );
 
 
@@ -525,7 +525,7 @@ public class XmlDigSig
         var extRef = CreateReference( "", options );
         signedXml.AddReference( extRef );
 
-        if ( options.Profile is SignatureProfile.Xades132 or SignatureProfile.Xades141 )
+        if ( options.Profile is SignatureProfile.XadesTs101_903 or SignatureProfile.XadesEn319_132 )
             AddXadesReference( signedXml, hashAlgorithm, options );
 
 
@@ -591,17 +591,17 @@ public class XmlDigSig
     private static void AddXadesReference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
     {
         if ( options.Certificate is null )
-            throw new InvalidOperationException( options.Profile == SignatureProfile.Xades132
-                ? "Certificate is required for XAdES 1.3.2 profile."
-                : "Certificate is required for XAdES 1.4.1 profile." );
+            throw new InvalidOperationException( options.Profile == SignatureProfile.XadesTs101_903
+                ? "Certificate is required for XAdES TS 101 903 profile."
+                : "Certificate is required for XAdES EN 319 132-1 profile." );
 
         var sigId = "sig-" + Guid.NewGuid().ToString();
         signedXml.Signature.Id = sigId;
 
         var tempDoc = new XmlDocument { PreserveWhitespace = true };
-        var xadesElement = options.Profile == SignatureProfile.Xades132
-            ? Xades132.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId )
-            : Xades141.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId );
+        var xadesElement = options.Profile == SignatureProfile.XadesTs101_903
+            ? XadesTs101903.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId )
+            : XadesEn319132.BuildXadesObject( tempDoc, options.Certificate, options.PropertiesId );
 
         xadesElement.SetAttribute( "Target", "#" + sigId );
 
@@ -642,7 +642,7 @@ public class XmlDigSig
         if ( options.PropertiesId == null )
             return;
 
-        if ( options.Profile is not ( SignatureProfile.Xades132 or SignatureProfile.Xades141 ) )
+        if ( options.Profile is not ( SignatureProfile.XadesTs101_903 or SignatureProfile.XadesEn319_132 ) )
             return;
 
         var id = options.PropertiesId;

@@ -48,7 +48,7 @@ public class UblSignature
 
         var signed = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = issuer,
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -88,7 +88,7 @@ public class UblSignature
          */
         var signedByIssuer = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement1,
             Certificate = b1.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -103,7 +103,7 @@ public class UblSignature
          */
         var signedByBuyer = XmlDigSig.Sign( SignatureType.Enveloped, signedByIssuer, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement2,
             Certificate = b2.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -145,7 +145,7 @@ public class UblSignature
          */
         var signed1 = XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b1.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement1,
             Certificate = b1.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -160,7 +160,7 @@ public class UblSignature
          */
         var signed2 = XmlDigSig.Sign( SignatureType.Enveloped, signed1, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement2,
             Certificate = b2.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
@@ -175,7 +175,7 @@ public class UblSignature
          */
         var signed3 = XmlDigSig.Sign( SignatureType.Enveloped, signed2, _cp, b3.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             EnvelopedSignaturePlacement = placement3,
             Certificate = b3.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,

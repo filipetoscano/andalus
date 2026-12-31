@@ -6,14 +6,14 @@ namespace Andalus.Cryptography.Xml.Tests;
 
 /// <summary />
 [Collection( nameof( Fixture ) )]
-public class Xades132Tests
+public class XadesEn319132Tests
 {
     private readonly Fixture _f;
     private readonly ICryptoProvider _cp;
 
 
     /// <summary />
-    public Xades132Tests( Fixture fixture )
+    public XadesEn319132Tests( Fixture fixture )
     {
         _f = fixture;
         _cp = fixture.Services.GetRequiredService<ICryptoProvider>();
@@ -36,7 +36,7 @@ public class Xades132Tests
 
         var b = _f.Get( keyType );
 
-        var elem = Xades132.BuildXadesObject( doc, b.Certificate, null );
+        var elem = XadesEn319132.BuildXadesObject( doc, b.Certificate, null );
 
         Assert.NotNull( elem );
     }
@@ -59,7 +59,7 @@ public class Xades132Tests
         {
             Canonicalization = canon,
             XadesCanonicalization = xades,
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesEn319_132,
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
         };
@@ -68,7 +68,7 @@ public class Xades132Tests
 
 
         /*
-         * 
+         *
          */
         Assert.True( XmlDigSig.VerifyAll( signed ) );
         AssertXadesStructure( signed );
@@ -89,7 +89,7 @@ public class Xades132Tests
         var options = new XmlDigSigOptions
         {
             Canonicalization = canon,
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesEn319_132,
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
         };
@@ -98,7 +98,7 @@ public class Xades132Tests
 
 
         /*
-         * 
+         *
          */
         Assert.True( XmlDigSig.VerifyEnveloping( signed ).IsValid );
         AssertXadesStructure( signed );
@@ -119,7 +119,7 @@ public class Xades132Tests
         var options = new XmlDigSigOptions
         {
             Canonicalization = canon,
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesEn319_132,
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
         };
@@ -154,16 +154,25 @@ public class Xades132Tests
             XmlNs.Manager ) as XmlElement;
         Assert.NotNull( xadesRef );
 
-        // QualifyingProperties must be present with correct Target
+        // QualifyingProperties (still in x132 namespace) must be present with correct Target
         var qp = sig.SelectSingleNode( "//x132:QualifyingProperties", XmlNs.Manager ) as XmlElement;
         Assert.NotNull( qp );
         Assert.Equal( "#" + sigId, qp!.GetAttribute( "Target" ) );
 
-        // xades:SignedProperties must contain SigningTime and SigningCertificate
+        // xades:SignedProperties must be present (still in x132 namespace)
         var sp = qp.SelectSingleNode( "x132:SignedProperties", XmlNs.Manager );
         Assert.NotNull( sp );
 
         Assert.NotNull( sp!.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningTime", XmlNs.Manager ) );
-        Assert.NotNull( sp.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningCertificate", XmlNs.Manager ) );
+
+        // SigningCertificateV2 is in the x132 namespace, as the ETSI schema defines it
+        var cert = sp.SelectSingleNode( "x132:SignedSignatureProperties/x132:SigningCertificateV2/x132:Cert", XmlNs.Manager );
+        Assert.NotNull( cert );
+        Assert.NotNull( cert!.SelectSingleNode( "x132:CertDigest/ds:DigestMethod", XmlNs.Manager ) );
+        Assert.NotNull( cert.SelectSingleNode( "x132:CertDigest/ds:DigestValue", XmlNs.Manager ) );
+        Assert.NotNull( cert.SelectSingleNode( "x132:IssuerSerialV2", XmlNs.Manager ) );
+
+        // The x141 namespace defines none of the signed properties
+        Assert.Null( sp.SelectSingleNode( "//x141:*", XmlNs.Manager ) );
     }
 }

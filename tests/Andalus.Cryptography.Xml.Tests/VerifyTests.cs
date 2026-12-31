@@ -132,8 +132,8 @@ public class VerifyTests
 
     /// <summary />
     [Theory]
-    [InlineData( SignatureProfile.Xades132 )]
-    [InlineData( SignatureProfile.Xades141 )]
+    [InlineData( SignatureProfile.XadesTs101_903 )]
+    [InlineData( SignatureProfile.XadesEn319_132 )]
     public void XadesRequiresCertificate( SignatureProfile profile )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
@@ -440,7 +440,7 @@ public class VerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
         var signed = XmlDigSig.Sign( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             Certificate = b.Certificate,
             PropertiesId = "props",
         } );
@@ -459,12 +459,12 @@ public class VerifyTests
     /// signing refuses it, leaving the document unchanged.
     /// </summary>
     [Theory]
-    [InlineData( SignatureType.Enveloped, SignatureProfile.Xades132 )]
-    [InlineData( SignatureType.Enveloping, SignatureProfile.Xades132 )]
-    [InlineData( SignatureType.Detached, SignatureProfile.Xades132 )]
-    [InlineData( SignatureType.Enveloped, SignatureProfile.Xades141 )]
-    [InlineData( SignatureType.Enveloping, SignatureProfile.Xades141 )]
-    [InlineData( SignatureType.Detached, SignatureProfile.Xades141 )]
+    [InlineData( SignatureType.Enveloped, SignatureProfile.XadesTs101_903 )]
+    [InlineData( SignatureType.Enveloping, SignatureProfile.XadesTs101_903 )]
+    [InlineData( SignatureType.Detached, SignatureProfile.XadesTs101_903 )]
+    [InlineData( SignatureType.Enveloped, SignatureProfile.XadesEn319_132 )]
+    [InlineData( SignatureType.Enveloping, SignatureProfile.XadesEn319_132 )]
+    [InlineData( SignatureType.Detached, SignatureProfile.XadesEn319_132 )]
     public void PropertiesIdInUseIsRejected( SignatureType signatureType, SignatureProfile profile )
     {
         var b = _f.Get( KeyType.EcdsaP256 );
@@ -497,7 +497,7 @@ public class VerifyTests
 
         XmlDocument Sign( XmlDocument doc, string id ) => XmlDigSig.Sign( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-            Profile = SignatureProfile.Xades132,
+            Profile = SignatureProfile.XadesTs101_903,
             Certificate = b.Certificate,
             PropertiesId = id,
         } );
@@ -517,7 +517,7 @@ public class VerifyTests
     /// id in the document is no concern of a plain XML signature.
     /// </summary>
     [Theory]
-    [InlineData( SignatureProfile.Xades132, null )]
+    [InlineData( SignatureProfile.XadesTs101_903, null )]
     [InlineData( SignatureProfile.XmlDigSig, "props" )]
     public void UnfixedPropertiesIdIsNotChecked( SignatureProfile profile, string? propertiesId )
     {
