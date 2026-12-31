@@ -58,7 +58,8 @@ public class XmlSignCommand
 
 
     /// <summary />
-    public async Task<int> OnExecuteAsync()
+    /// <param name="cancellationToken">Cancelled by Ctrl+C.</param>
+    public async Task<int> OnExecuteAsync( CancellationToken cancellationToken )
     {
         var doc = new XmlDocument();
         doc.PreserveWhitespace = true;
@@ -87,13 +88,13 @@ public class XmlSignCommand
          * 
          */
         KeyReference key = this.KeyReference!;
-        var han = await _crypto.ResolveHashAlgorithmAsync( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
+        var han = await _crypto.ResolveHashAlgorithmAsync( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ), cancellationToken );
         var signed = await XmlDigSig.SignAsync( this.SignatureType, doc, _crypto, key, han, new XmlDigSigOptions()
         {
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.Issuer,
             Certificate = x509,
             EnvelopedSignaturePlacement = enveloped,
-        } );
+        }, cancellationToken );
 
 
         /*

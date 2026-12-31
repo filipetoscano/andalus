@@ -50,7 +50,7 @@ public class DetachedTests
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -91,7 +91,7 @@ public class DetachedTests
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         if ( XmlDigSig.VerifyDetached( doc, signature ) == false )
             throw new InvalidOperationException( "Signature must be valid after signing" );
@@ -140,7 +140,7 @@ public class DetachedTests
 
         var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*

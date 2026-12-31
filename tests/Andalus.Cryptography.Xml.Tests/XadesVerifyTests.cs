@@ -302,7 +302,7 @@ public class XadesVerifyTests
             Profile = profile,
             Certificate = certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         return (doc, signed);
     }

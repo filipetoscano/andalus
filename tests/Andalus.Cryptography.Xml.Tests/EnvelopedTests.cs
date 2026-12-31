@@ -53,7 +53,7 @@ public class EnvelopedTests
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -95,7 +95,7 @@ public class EnvelopedTests
 
         var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, han, new XmlDigSigOptions()
         {
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -148,7 +148,7 @@ public class EnvelopedTests
             Certificate = b1.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
             ReferenceTransforms = [ exclude.ToTransform() ],
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         var second = await XmlDigSig.SignAsync( SignatureType.Enveloped, first, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
@@ -156,7 +156,7 @@ public class EnvelopedTests
             Certificate = b2.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
             ReferenceTransforms = [ exclude.ToTransform() ],
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*

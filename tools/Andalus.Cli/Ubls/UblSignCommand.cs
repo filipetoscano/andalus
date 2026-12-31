@@ -58,7 +58,8 @@ public class UblSignCommand
 
 
     /// <summary />
-    public async Task<int> OnExecuteAsync()
+    /// <param name="cancellationToken">Cancelled by Ctrl+C.</param>
+    public async Task<int> OnExecuteAsync( CancellationToken cancellationToken )
     {
         var doc = new XmlDocument();
         doc.PreserveWhitespace = true;
@@ -80,7 +81,7 @@ public class UblSignCommand
          * 
          */
         KeyReference key = this.KeyReference!;
-        var han = await _crypto.ResolveHashAlgorithmAsync( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ) );
+        var han = await _crypto.ResolveHashAlgorithmAsync( key, this.HashAlgorithm is null ? null : new HashAlgorithmName( this.HashAlgorithm.ToUpperInvariant() ), cancellationToken );
         var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _crypto, key, han, new XmlDigSigOptions()
         {
             Profile = SignatureProfile.XadesTs101_903,
@@ -89,7 +90,7 @@ public class UblSignCommand
             AddKeyInfo = KeyInfoPart.Certificate,
             Certificate = x509,
             EnvelopedSignaturePlacement = placement,
-        } );
+        }, cancellationToken );
 
 
         /*

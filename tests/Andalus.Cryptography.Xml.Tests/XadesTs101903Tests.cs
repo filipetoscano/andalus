@@ -65,7 +65,7 @@ public class XadesTs101903Tests
             AddKeyInfo = KeyInfoPart.Certificate,
         };
 
-        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -95,7 +95,7 @@ public class XadesTs101903Tests
             AddKeyInfo = KeyInfoPart.Certificate,
         };
 
-        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -125,7 +125,7 @@ public class XadesTs101903Tests
             AddKeyInfo = KeyInfoPart.Certificate,
         };
 
-        var detached = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options );
+        var detached = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, options, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*

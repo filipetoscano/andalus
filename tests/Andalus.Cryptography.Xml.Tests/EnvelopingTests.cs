@@ -50,7 +50,7 @@ public class EnvelopingTests
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.Issuer,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -89,13 +89,13 @@ public class EnvelopingTests
         {
             Certificate = b1.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         var second = await XmlDigSig.SignAsync( SignatureType.Enveloping, first, _cp, b2.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b2.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*

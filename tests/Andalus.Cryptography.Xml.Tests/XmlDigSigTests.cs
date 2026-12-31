@@ -38,7 +38,7 @@ public class XmlDigSigTests
 
         var signed = await XmlDigSig.SignAsync( SignatureType.Enveloping, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         Assert.True( XmlDigSig.IsSigned( signed ) );
     }
@@ -64,7 +64,7 @@ public class XmlDigSigTests
         {
             await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
             {
-            } );
+            }, cancellationToken: TestContext.Current.CancellationToken );
         } );
     }
 
@@ -99,7 +99,7 @@ public class XmlDigSigTests
             Canonicalization = canonicalization,
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -175,7 +175,7 @@ public class XmlDigSigTests
             {
                 exclude.ToTransform(),
             },
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         // Failing here?
         var signedOk = VerifyAs( signatureType, signed );
@@ -238,7 +238,7 @@ public class XmlDigSigTests
             {
                 exclude.ToTransform(),
             },
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         // Failing here?
         var signedOk = VerifyAs( signatureType, signed );
@@ -276,7 +276,7 @@ public class XmlDigSigTests
         {
             Certificate = attacker.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         Assert.True( XmlDigSig.Verify( signed ).IsValid );
         Assert.True( XmlDigSig.Verify( signed, attacker.Certificate ).IsValid );

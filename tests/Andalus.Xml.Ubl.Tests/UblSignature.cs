@@ -52,7 +52,7 @@ public class UblSignature
             EnvelopedSignaturePlacement = issuer,
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -92,7 +92,7 @@ public class UblSignature
             EnvelopedSignaturePlacement = placement1,
             Certificate = b1.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         if ( XmlDigSig.VerifyAll( signedByIssuer ) == false )
             throw new InvalidOperationException( "Signature must be valid after signing" );
@@ -107,7 +107,7 @@ public class UblSignature
             EnvelopedSignaturePlacement = placement2,
             Certificate = b2.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*
@@ -149,7 +149,7 @@ public class UblSignature
             EnvelopedSignaturePlacement = placement1,
             Certificate = b1.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         if ( XmlDigSig.VerifyAll( signed1 ) == false )
             throw new InvalidOperationException( "Signature must be valid after signing #1" );
@@ -164,7 +164,7 @@ public class UblSignature
             EnvelopedSignaturePlacement = placement2,
             Certificate = b2.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         if ( XmlDigSig.VerifyAll( signed2 ) == false )
             throw new InvalidOperationException( "Signature must be valid after signing #2" );
@@ -179,7 +179,7 @@ public class UblSignature
             EnvelopedSignaturePlacement = placement3,
             Certificate = b3.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
 
         /*

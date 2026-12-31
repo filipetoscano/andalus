@@ -108,11 +108,31 @@ public class Program
 
 
         /*
+         * Ctrl+C cancels the token which commands receive. The first one keeps
+         * the process alive, so that a command can cancel its provider call and
+         * exit; a second one terminates it, as usual.
+         */
+        var cancelKeyPresses = 0;
+
+        Console.CancelKeyPress += ( _, e ) =>
+        {
+            if ( Interlocked.Increment( ref cancelKeyPresses ) == 1 )
+                e.Cancel = true;
+        };
+
+
+        /*
          * 
          */
         try
         {
             return app.Execute( args );
+        }
+        catch ( OperationCanceledException )
+        {
+            Console.WriteLine( "err: cancelled" );
+
+            return 130;
         }
         catch ( UnrecognizedCommandParsingException ex )
         {

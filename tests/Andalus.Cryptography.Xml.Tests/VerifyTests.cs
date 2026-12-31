@@ -79,7 +79,7 @@ public class VerifyTests
         var other = _f.Get( KeyType.EcdsaSecp256k1 );
         var doc = Load( "<root><data>value</data></root>" );
 
-        var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, signer.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions() );
+        var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, signer.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions(), cancellationToken: TestContext.Current.CancellationToken );
 
         Assert.True( XmlDigSig.VerifyDetached( doc, signature, signer.Certificate ) );
         Assert.False( XmlDigSig.VerifyDetached( doc, signature, other.Certificate ) );
@@ -112,7 +112,7 @@ public class VerifyTests
         var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             EnvelopedSignaturePlacement = new FirstChildPlacement(),
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         Assert.Equal( "Signature", signed.DocumentElement!.FirstChild!.LocalName );
         Assert.True( XmlDigSig.VerifyAll( signed, b.Certificate ) );
@@ -142,7 +142,7 @@ public class VerifyTests
         await Assert.ThrowsAsync<InvalidOperationException>( () => XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Profile = profile,
-        } ) );
+        }, cancellationToken: TestContext.Current.CancellationToken ) );
     }
 
 
@@ -155,7 +155,7 @@ public class VerifyTests
         await Assert.ThrowsAsync<InvalidOperationException>( () => XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             AddKeyInfo = KeyInfoPart.Certificate,
-        } ) );
+        }, cancellationToken: TestContext.Current.CancellationToken ) );
     }
 
 
@@ -167,7 +167,7 @@ public class VerifyTests
     {
         var b = _f.Get( keyType );
 
-        await Assert.ThrowsAsync<NotSupportedException>( () => XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.MD5 ) );
+        await Assert.ThrowsAsync<NotSupportedException>( () => XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.MD5, cancellationToken: TestContext.Current.CancellationToken ) );
     }
 
 
@@ -177,7 +177,7 @@ public class VerifyTests
     {
         var b = _f.Get( KeyType.EcdsaP256 );
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>( () => XmlDigSig.SignAsync( (SignatureType) 99, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256 ) );
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>( () => XmlDigSig.SignAsync( (SignatureType) 99, Load( "<root />" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, cancellationToken: TestContext.Current.CancellationToken ) );
     }
 
 
@@ -316,7 +316,7 @@ public class VerifyTests
         var b = _f.Get( KeyType.EcdsaP256 );
         var doc = Load( "<root><data>value</data></root>" );
 
-        var signed = await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, withOptions == true ? new XmlDigSigOptions() : null );
+        var signed = await XmlDigSig.SignAsync( signatureType, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, withOptions == true ? new XmlDigSigOptions() : null, cancellationToken: TestContext.Current.CancellationToken );
 
         Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:CanonicalizationMethod/@Algorithm", Ns )!.Value );
         Assert.Equal( SignedXml.XmlDsigExcC14NTransformUrl, signed.SelectSingleNode( "//ds:SignedInfo/ds:Reference[1]/ds:Transforms/ds:Transform[last()]/@Algorithm", Ns )!.Value );
@@ -384,7 +384,7 @@ public class VerifyTests
         Assert.NotNull( Assert.Single( result.Signatures ).Error );
 
         var doc = Load( "<root><data>value</data></root>" );
-        var detached = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions() );
+        var detached = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions(), cancellationToken: TestContext.Current.CancellationToken );
         Break( detached, "unknown SignatureMethod" );
 
         Assert.False( XmlDigSig.VerifyDetached( doc, detached, b.Certificate ) );
@@ -444,7 +444,7 @@ public class VerifyTests
             Profile = SignatureProfile.XadesTs101_903,
             Certificate = b.Certificate,
             PropertiesId = "props",
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         var sig = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
 
@@ -480,7 +480,7 @@ public class VerifyTests
                 Profile = profile,
                 Certificate = b.Certificate,
                 PropertiesId = "props",
-            } ) );
+            }, cancellationToken: TestContext.Current.CancellationToken ) );
 
             Assert.Contains( "'props'", ex.Message );
             Assert.Equal( before, doc.OuterXml );
@@ -501,7 +501,7 @@ public class VerifyTests
             Profile = SignatureProfile.XadesTs101_903,
             Certificate = b.Certificate,
             PropertiesId = id,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         var signed = await SignAsync( Load( "<root><data>value</data></root>" ), "props" );
         Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
@@ -530,7 +530,7 @@ public class VerifyTests
             Profile = profile,
             Certificate = b.Certificate,
             PropertiesId = propertiesId,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
 
         Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
     }
@@ -608,7 +608,7 @@ public class VerifyTests
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
     }
 
 
@@ -619,7 +619,7 @@ public class VerifyTests
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-        } );
+        }, cancellationToken: TestContext.Current.CancellationToken );
     }
 
 

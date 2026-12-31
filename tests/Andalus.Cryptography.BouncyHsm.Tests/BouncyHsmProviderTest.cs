@@ -130,7 +130,7 @@ public class BouncyHsmProviderTest
             {
                 Certificate = cert,
                 AddKeyInfo = KeyInfoPart.Certificate,
-            } );
+            }, cancellationToken: TestContext.Current.CancellationToken );
 
             Assert.True( XmlDigSig.Verify( signed, cert ).IsValid );
 

@@ -37,6 +37,7 @@ public class SignAsyncTests
         var b = _f.Get( keyType );
         var provider = new NetworkLikeProvider( _cp );
         var done = new TaskCompletionSource<XmlDocument>( TaskCreationOptions.RunContinuationsAsynchronously );
+        var cancellationToken = TestContext.Current.CancellationToken;
 
         using var context = new SingleThreadContext();
 
@@ -44,7 +45,7 @@ public class SignAsyncTests
         {
             try
             {
-                done.SetResult( await XmlDigSig.SignAsync( SignatureType.Enveloped, Load(), provider, b.KeyReference, HashAlgorithmName.SHA256 ) );
+                done.SetResult( await XmlDigSig.SignAsync( SignatureType.Enveloped, Load(), provider, b.KeyReference, HashAlgorithmName.SHA256, cancellationToken: cancellationToken ) );
             }
             catch ( Exception ex )
             {
