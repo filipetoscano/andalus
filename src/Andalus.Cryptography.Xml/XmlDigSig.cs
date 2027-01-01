@@ -264,6 +264,7 @@ public class XmlDigSig
          * verify against it: any certificate embedded in the document is
          * attacker-controlled and must not be used instead.
          */
+        var xpathReferences = XPathReferences.Detach( signedXml );
         bool isValid;
         X509Certificate2? signer;
 
@@ -277,6 +278,8 @@ public class XmlDigSig
             isValid = signedXml.CheckSignatureReturningKey( out var signingKey );
             signer = signingKey != null ? FindCertificate( signedXml, signingKey ) : null;
         }
+
+        isValid = xpathReferences.RestoreAndCheck( document, isValid );
 
 
         /*
@@ -600,7 +603,7 @@ public class XmlDigSig
             if ( extra != null )
             {
                 foreach ( var transform in extra )
-                    reference.AddTransform( Optimize( transform ) );
+                    reference.AddTransform( PruningXPathTransform.Replace( transform ) );
             }
         }
 
@@ -611,7 +614,7 @@ public class XmlDigSig
         if ( options.ReferenceTransforms != null )
         {
             foreach ( var transform in options.ReferenceTransforms )
-                reference.AddTransform( Optimize( transform ) );
+                reference.AddTransform( PruningXPathTransform.Replace( transform ) );
         }
 
 
@@ -621,18 +624,6 @@ public class XmlDigSig
         reference.AddTransform( CreateCanonicalizationTransform( options.Canonicalization ) );
 
         return reference;
-    }
-
-
-    /// <summary>
-    /// The same transform, but faster, where there is one.
-    /// </summary>
-    private static Transform Optimize( Transform transform )
-    {
-        // Not for derived classes: they may do something else
-        return transform.GetType() == typeof( XmlDsigXPathTransform )
-            ? new PruningXPathTransform( (XmlDsigXPathTransform) transform )
-            : transform;
     }
 
 

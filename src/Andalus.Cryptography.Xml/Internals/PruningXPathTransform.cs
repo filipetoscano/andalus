@@ -6,11 +6,18 @@ using System.Xml.XPath;
 namespace Andalus.Cryptography.Xml.Internals;
 
 /// <summary>
-/// The XPath transform, in time proportional to the size of the document. Gives
-/// the same signed content as <see cref="XmlDsigXPathTransform" />, which takes
-/// time proportional to its square.
+/// The XPath transform, without two problems of <see cref="XmlDsigXPathTransform" />:
+/// it leaves part of the text out of the signed content, and takes time
+/// proportional to the square of the document's size.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Where text is in several nodes, such as <c>100&lt;!-- --&gt;000</c> once the
+/// comment is discarded, or <c>100&lt;![CDATA[000]]&gt;</c>, the base class includes
+/// only the first one. Anyone could then add text to a signed document, and leave
+/// its signature valid. Here, text is joined first. For a document without such
+/// text, the signed content is the same as the base class's.
+/// </para>
 /// <para>
 /// The base class returns a list of nodes, which canonicalization then searches
 /// once for each node in the document. This returns the document instead, without
@@ -51,6 +58,18 @@ internal sealed class PruningXPathTransform : XmlDsigXPathTransform
     }
 
 
+    /// <summary>
+    /// This transform in place of .NET's XPath transform; any other as it is.
+    /// </summary>
+    public static Transform Replace( Transform transform )
+    {
+        // Not for derived classes: they may do something else
+        return transform.GetType() == typeof( XmlDsigXPathTransform )
+            ? new PruningXPathTransform( (XmlDsigXPathTransform) transform )
+            : transform;
+    }
+
+
     /// <inheritdoc />
     public override Type[] OutputTypes => [ typeof( XmlNodeList ), typeof( XmlDocument ) ];
 
@@ -75,6 +94,9 @@ internal sealed class PruningXPathTransform : XmlDsigXPathTransform
 
         if ( document == null )
             return base.GetOutput();
+
+        // Before anything else: this also corrects what the base class returns
+        JoinAllText( document );
 
         var excluded = new List<XmlNode>();
 
@@ -103,9 +125,8 @@ internal sealed class PruningXPathTransform : XmlDsigXPathTransform
     /// The nodes for which the expression is true, found as the base class does.
     /// </summary>
     /// <remarks>
-    /// Where there are several text nodes in a row, as when there was a comment
-    /// between them, only the first one is found. The others are then not signed:
-    /// verification does the same, so this must too.
+    /// Of several text nodes in a row, only the first one is found: the text must
+    /// have been joined.
     /// </remarks>
     private HashSet<XmlNode> Evaluate( XmlDocument document )
     {
@@ -217,6 +238,22 @@ internal sealed class PruningXPathTransform : XmlDsigXPathTransform
         }
 
         return false;
+    }
+
+
+    /// <summary>
+    /// Joins each run of text nodes below <paramref name="parent" />.
+    /// </summary>
+    private static void JoinAllText( XmlNode parent )
+    {
+        if ( parent is XmlElement )
+            JoinText( parent );
+
+        for ( var node = parent.FirstChild; node != null; node = node.NextSibling )
+        {
+            if ( node is XmlElement )
+                JoinAllText( node );
+        }
     }
 
 

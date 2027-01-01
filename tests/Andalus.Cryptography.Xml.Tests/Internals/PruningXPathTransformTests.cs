@@ -7,8 +7,8 @@ using System.Xml;
 namespace Andalus.Cryptography.Xml.Tests.Internals;
 
 /// <summary>
-/// The transform must sign exactly what .NET's own does: a signature made with
-/// one is verified with the other.
+/// The transform must sign exactly what .NET's own does, for other software to
+/// verify it: except for text in several nodes, part of which .NET leaves out.
 /// </summary>
 public class PruningXPathTransformTests
 {
@@ -21,9 +21,7 @@ public class PruningXPathTransformTests
         "<r>\n  <a x='1' />\n  <b y='2'><a /></b>\n  <c z='3' w='&lt;&#13;'>t &amp; u</c>\n</r>",
         "<r>x<b />y<b>z</b><b />w</r>",
         "<r> <b /> <b /> <c /> </r>",
-        "<r>one<!-- c -->two<c>\n  <!-- c -->\n</c></r>",
-        "<r>one<![CDATA[ <two> ]]>three<c><![CDATA[four]]></c></r>",
-        "<r>one<b /><!-- c -->two<![CDATA[x]]><b />three</r>",
+        "<r>one<c><![CDATA[ <two> ]]></c><!-- c --><c><!-- c -->three</c></r>",
         "<?xml version='1.0'?>\n<?pi one?>\n<!-- c -->\n<r><?pi two?><b><?pi three?></b></r>\n<!-- c -->\n<?pi four?>",
         "<r xmlns='urn:d' xmlns:p='urn:p' xml:lang='pt'><p:a p:x='1' xml:space='preserve'> <q xmlns='urn:q' xmlns:p='urn:p2' p:y='2' /></p:a></r>",
         "<r xmlns:p='urn:p'><b xmlns:n='urn:n'><n:a /></b><p:c xmlns:n='urn:n' xmlns:p='urn:p' n:x='1' /></r>",
@@ -80,6 +78,31 @@ public class PruningXPathTransformTests
 
                     Assert.True( expected == actual, $"{string.Join( " then ", expressions )}, URI '{uri}', on: {xml}\nexpected {expected}\nactual   {actual}" );
                 }
+            }
+        }
+    }
+
+
+    /// <summary>
+    /// Text in several nodes is signed as the same text in one: no part of it is
+    /// left out.
+    /// </summary>
+    [Theory]
+    [InlineData( "", "<r>one<!-- c -->two<c>\n  <!-- c -->\n</c></r>", "<r>onetwo<c>\n  \n</c></r>" )]
+    [InlineData( "", "<r>one<b /><!-- c -->two<![CDATA[x]]><b />three</r>", "<r>one<b />twox<b />three</r>" )]
+    [InlineData( "", "<r>one<![CDATA[ <two> ]]>three<c><![CDATA[four]]></c></r>", "<r>one &lt;two&gt; three<c>four</c></r>" )]
+    [InlineData( "#xpointer(/)", "<r>one<![CDATA[ <two> ]]>three<c><![CDATA[four]]></c></r>", "<r>one &lt;two&gt; three<c>four</c></r>" )]
+    [InlineData( "#xpointer(/)", "<r>one<!-- c --><![CDATA[two]]>three</r>", "<r>one<!-- c -->twothree</r>" )]
+    public void SignsTextInSeveralNodes( string uri, string xml, string joined )
+    {
+        foreach ( var canonicalization in Enum.GetValues<XmlCanonicalization>() )
+        {
+            foreach ( var expressions in Expressions )
+            {
+                var expected = Digest( joined, uri, expressions, canonicalization, x => x );
+                var actual = Digest( xml, uri, expressions, canonicalization, x => new PruningXPathTransform( x ) );
+
+                Assert.True( expected == actual, $"{string.Join( " then ", expressions )}, {canonicalization}\nexpected {expected}\nactual   {actual}" );
             }
         }
     }

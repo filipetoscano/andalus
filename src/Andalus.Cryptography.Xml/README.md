@@ -32,6 +32,10 @@ Verifying
   `ds:Signature` (in `ds:Object` or `ds:KeyInfo`) and it stays valid, so a query
   such as `//total` could find content which nobody signed. `VerifyAll` only
   returns whether the signatures are valid: use `Verify` to read the content.
+* **XPath transforms**: all text is signed, including text after a comment or
+  next to a CDATA section. .NET's `SignedXml` leaves that text out, so anyone can
+  add it to a document without breaking the signature. Signatures which it made
+  over a document that already had such text are not valid here.
 * **Enveloping content**: read it from `VerifySignatureResult.SignedObject`
   only. Other elements of the document, including other `ds:Object` elements,
   are not signed.

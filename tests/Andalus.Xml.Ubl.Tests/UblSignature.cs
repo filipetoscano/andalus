@@ -120,6 +120,33 @@ public class UblSignature
 
 
     /// <summary>
+    /// Text added after a comment, or in a CDATA section, is signed content too.
+    /// </summary>
+    [Theory]
+    [InlineData( "Testing<!-- --> more" )]
+    [InlineData( "Testing<![CDATA[ more]]>" )]
+    public async Task AddedTextIsNotValid( string text )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, _f.Load( "MicroDocument.xml" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Profile = SignatureProfile.XadesTs101_903,
+            EnvelopedSignaturePlacement = new UblExtensionPlacement( "Issuer", "9123456" ),
+            Certificate = b.Certificate,
+            AddKeyInfo = KeyInfoPart.Certificate,
+        }, cancellationToken: TestContext.Current.CancellationToken );
+
+        Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
+
+        signed.GetElementsByTagName( "UUID", UblNs.BasicUrn )[ 0 ]!.InnerXml = text;
+
+        Assert.False( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
+        Assert.False( XmlDigSig.VerifyAll( signed ) );
+    }
+
+
+    /// <summary>
     /// Each signature leaves out the extensions and <c>cac:Signature</c> of other
     /// signatures, so anyone can add one: it must not be in the signed document.
     /// </summary>
