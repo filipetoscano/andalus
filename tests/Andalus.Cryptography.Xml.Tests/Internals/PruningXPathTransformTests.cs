@@ -199,10 +199,6 @@ public class PruningXPathTransformTests
     /// <summary />
     private static XmlDsigXPathTransform XPath( string xpath )
     {
-        return new XPathExclusion()
-        {
-            XPath = xpath,
-            Namespaces = new() { { "ds", XmlNs.DigSig } },
-        }.ToTransform();
+        return XPathExclusion.From( xpath, ("ds", XmlNs.DigSig) ).ToTransform();
     }
 }

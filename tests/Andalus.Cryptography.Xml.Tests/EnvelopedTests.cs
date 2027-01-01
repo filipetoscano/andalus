@@ -113,14 +113,7 @@ public class EnvelopedTests
     [InlineData( KeyType.Rsa2048, KeyType.EcdsaP256 )]
     public async Task DoubleSignature( KeyType key1, KeyType key2 )
     {
-        var exclude = new XPathExclusion()
-        {
-            XPath = "not(ancestor-or-self::ds:Signature)",
-            Namespaces = new()
-            {
-                { "ds", "http://www.w3.org/2000/09/xmldsig#" }
-            },
-        };
+        var exclude = XPathExclusion.From( "not(ancestor-or-self::ds:Signature)", ("ds", "http://www.w3.org/2000/09/xmldsig#") );
 
 
         /*

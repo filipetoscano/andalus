@@ -206,14 +206,7 @@ public class XmlDigSigTests
         /*
          * 
          */
-        var exclude = new XPathExclusion()
-        {
-            XPath = "not(ancestor-or-self::xt:extra)",
-            Namespaces = new()
-            {
-                { "xt", "urn:extra" }
-            },
-        };
+        var exclude = XPathExclusion.From( "not(ancestor-or-self::xt:extra)", ("xt", "urn:extra") );
 
 
         /*

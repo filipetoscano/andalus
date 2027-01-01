@@ -47,25 +47,15 @@ public class UblExtensionPlacement : IEnvelopedSignaturePlacement
     {
         var sigId = "urn:oasis:names:specification:ubl:signature:" + role;
 
-        var excludeOtherUblSigs = new XPathExclusion()
-        {
-            XPath = $"not( ancestor-or-self::ext:UBLExtension[ .//sbc:ReferencedSignatureID != '{sigId}' ] )",
-            Namespaces = new()
-            {
-                { "ext", UblNs.ExtensionUrn },
-                { "sbc", UblNs.SignatureBasicUrn },
-            }
-        };
+        var excludeOtherUblSigs = XPathExclusion.From(
+            $"not( ancestor-or-self::ext:UBLExtension[ .//sbc:ReferencedSignatureID != '{sigId}' ] )",
+            ("ext", UblNs.ExtensionUrn),
+            ("sbc", UblNs.SignatureBasicUrn) );
 
-        var excludeOtherSigs = new XPathExclusion()
-        {
-            XPath = $"not( ancestor-or-self::cac:Signature[ cbc:ID != '{sigId}' ] )",
-            Namespaces = new()
-            {
-                { "cac", UblNs.AggregateUrn },
-                { "cbc", UblNs.BasicUrn },
-            }
-        };
+        var excludeOtherSigs = XPathExclusion.From(
+            $"not( ancestor-or-self::cac:Signature[ cbc:ID != '{sigId}' ] )",
+            ("cac", UblNs.AggregateUrn),
+            ("cbc", UblNs.BasicUrn) );
 
         return [ excludeOtherSigs, excludeOtherUblSigs ];
     }

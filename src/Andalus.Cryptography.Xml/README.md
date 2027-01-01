@@ -40,11 +40,7 @@ Verifying
 
   ```csharp
   var result = XmlDigSig.Verify( document, certificate, allowedXPaths: [
-      new XPathExclusion()
-      {
-          XPath = "not( ancestor-or-self::ds:Signature )",
-          Namespaces = new() { { "ds", XmlNs.DigSig } },
-      },
+      XPathExclusion.From( "not( ancestor-or-self::ds:Signature )", ("ds", XmlNs.DigSig) ),
   ] );
   ```
 * **Text in XPath transforms**: all text is signed, including text after a comment or

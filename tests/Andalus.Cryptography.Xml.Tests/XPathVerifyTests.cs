@@ -281,11 +281,7 @@ public class XPathVerifyTests
         var signed = doc.OuterXml;
         XPathExclusion[] allowed =
         [
-            new XPathExclusion()
-            {
-                XPath = "not( ancestor-or-self::ns:unsigned )",
-                Namespaces = new() { { "ns", "urn:xx" } },
-            },
+            XPathExclusion.From( "not( ancestor-or-self::ns:unsigned )", ("ns", "urn:xx") ),
         ];
 
         var result = Assert.Single( XmlDigSig.Verify( Load( signed ), b.Certificate, allowed ).Signatures );
@@ -474,7 +470,7 @@ public class XPathVerifyTests
     /// <summary />
     private static XPathExclusion Exclude( string xpath, string prefix = "ds", string ns = XmlNs.DigSig )
     {
-        return new XPathExclusion() { XPath = xpath, Namespaces = new() { { prefix, ns } } };
+        return XPathExclusion.From( xpath, (prefix, ns) );
     }
 
 
