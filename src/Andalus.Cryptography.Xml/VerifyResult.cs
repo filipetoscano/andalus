@@ -75,8 +75,8 @@ public class VerifySignatureResult
     /// <summary>
     /// Why the signature is not valid, beyond a signature value or digest which
     /// does not match: a malformed signature (a missing element, invalid base64,
-    /// an unknown algorithm, and so on), or XAdES properties which do not match
-    /// it. <c>null</c> otherwise.
+    /// an unknown algorithm, and so on), an XPath transform which is not allowed,
+    /// or XAdES properties which do not match it. <c>null</c> otherwise.
     /// </summary>
     public string? Error { get; init; }
 

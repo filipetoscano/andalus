@@ -86,6 +86,8 @@ Security
 
 * Verify XML signatures against a **trusted certificate**. Without one, a valid
   result proves the document was not changed, not who signed it.
+* XML signatures with an XPath transform, which includes every UBL signature, are
+  valid only when you allow that XPath: see `allowedXPaths` in `XmlDigSig.Verify`.
 * Read signed content from the verification result, not from the document: from
   `VerifySignatureResult.SignedDocument` for enveloped signatures, and
   `SignedObject` for enveloping ones. Other content may not be signed.

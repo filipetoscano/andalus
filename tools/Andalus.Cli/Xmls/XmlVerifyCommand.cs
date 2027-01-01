@@ -117,6 +117,10 @@ public class XmlVerifyCommand
         if ( isOk == false )
         {
             AnsiConsole.MarkupLine( "[red]nok[/]: signature is invalid" );
+
+            foreach ( var signature in result.Signatures.Where( x => x.Error != null ) )
+                AnsiConsole.MarkupLine( "[red]nok[/]: " + Markup.Escape( signature.Error! ) );
+
             return 1;
         }
 

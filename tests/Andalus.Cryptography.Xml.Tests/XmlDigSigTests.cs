@@ -178,7 +178,7 @@ public class XmlDigSigTests
         }, cancellationToken: TestContext.Current.CancellationToken );
 
         // Failing here?
-        var signedOk = VerifyAs( signatureType, signed );
+        var signedOk = VerifyAs( signatureType, signed, exclude );
 
         if ( signedOk == false )
             throw new InvalidOperationException( $"Expected fresh signature to be valid" );
@@ -192,7 +192,7 @@ public class XmlDigSigTests
         fillElem.AppendChild( doc.CreateElement( "extra" ) );
         fillElem.AppendChild( doc.CreateElement( "extra" ) );
 
-        var ok2 = VerifyAs( signatureType, signed );
+        var ok2 = VerifyAs( signatureType, signed, exclude );
         Assert.True( ok2 );
     }
 
@@ -241,7 +241,7 @@ public class XmlDigSigTests
         }, cancellationToken: TestContext.Current.CancellationToken );
 
         // Failing here?
-        var signedOk = VerifyAs( signatureType, signed );
+        var signedOk = VerifyAs( signatureType, signed, exclude );
 
         if ( signedOk == false )
             throw new InvalidOperationException( $"Expected fresh signature to be valid" );
@@ -255,7 +255,7 @@ public class XmlDigSigTests
         fillElem.AppendChild( doc.CreateElement( "extra", "urn:extra" ) );
         fillElem.AppendChild( doc.CreateElement( "extra", "urn:extra" ) );
 
-        var ok2 = VerifyAs( signatureType, signed );
+        var ok2 = VerifyAs( signatureType, signed, exclude );
         Assert.True( ok2 );
     }
 
@@ -301,10 +301,10 @@ public class XmlDigSigTests
     /// <summary>
     /// Enveloping signatures sign their own ds:Object, not the document.
     /// </summary>
-    private static bool VerifyAs( SignatureType signatureType, XmlDocument signed )
+    private static bool VerifyAs( SignatureType signatureType, XmlDocument signed, XPathExclusion allowed )
     {
         return signatureType == SignatureType.Enveloping
-            ? XmlDigSig.VerifyEnveloping( signed ).IsValid
-            : XmlDigSig.VerifyAll( signed );
+            ? XmlDigSig.VerifyEnveloping( signed, allowedXPaths: [ allowed ] ).IsValid
+            : XmlDigSig.VerifyAll( signed, [ allowed ] );
     }
 }

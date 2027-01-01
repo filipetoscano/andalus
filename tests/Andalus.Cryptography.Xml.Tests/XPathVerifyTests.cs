@@ -15,6 +15,12 @@ public class XPathVerifyTests
 {
     private const string Xml = "<invoice><total>100</total><note>text</note></invoice>";
 
+    private static readonly XPathExclusion[] Allowed =
+    [
+        Exclude( "not( ancestor-or-self::ds:Signature )" ),
+        Exclude( "not( ancestor-or-self::excluded )" ),
+    ];
+
     private readonly Fixture _f;
     private readonly ICryptoProvider _cp;
 
@@ -104,7 +110,7 @@ public class XPathVerifyTests
 
         if ( type == SignatureType.Enveloped )
         {
-            var result = Assert.Single( XmlDigSig.Verify( Load( signed ), b.Certificate ).Signatures );
+            var result = Assert.Single( XmlDigSig.Verify( Load( signed ), b.Certificate, Allowed ).Signatures );
             Assert.Equal( "<invoice><total>1234</total></invoice>", result.SignedDocument!.OuterXml );
         }
     }
@@ -123,13 +129,13 @@ public class XPathVerifyTests
 
         Assert.Contains( "<ds:SignedInfo>\n", signed );
 
-        var result = Assert.Single( XmlDigSig.Verify( Load( signed ) ).Signatures );
+        var result = Assert.Single( XmlDigSig.Verify( Load( signed ), allowedXPaths: Allowed ).Signatures );
         Assert.True( result.IsValid, result.Error );
         Assert.Equal( Xml, result.SignedDocument!.OuterXml );
 
         // The references are part of what is signed
-        Assert.False( XmlDigSig.Verify( Load( Replace( signed, "ancestor-or-self::ds:Signature", "ancestor-or-self::total" ) ) ).IsValid );
-        Assert.False( XmlDigSig.Verify( Load( Replace( signed, "<total>100", "<total>200" ) ) ).IsValid );
+        Assert.False( XmlDigSig.Verify( Load( Replace( signed, "ancestor-or-self::ds:Signature", "ancestor-or-self::excluded" ) ), allowedXPaths: Allowed ).IsValid );
+        Assert.False( XmlDigSig.Verify( Load( Replace( signed, "<total>100", "<total>200" ) ), allowedXPaths: Allowed ).IsValid );
     }
 
 
@@ -143,7 +149,7 @@ public class XPathVerifyTests
         using var rsa = RSA.Create( 2048 );
         var signed = SignWithDotNet( rsa, "<invoice><total>100<!-- -->000</total></invoice>", indent: false );
 
-        Assert.False( XmlDigSig.Verify( Load( signed ) ).IsValid );
+        Assert.False( XmlDigSig.Verify( Load( signed ), allowedXPaths: Allowed ).IsValid );
     }
 
 
@@ -159,8 +165,213 @@ public class XPathVerifyTests
         using var rsa = RSA.Create( 2048 );
         var signed = SignWithDotNet( rsa, Xml, indent: false, withObject: true );
 
-        Assert.True( XmlDigSig.Verify( Load( signed ) ).IsValid );
-        Assert.False( XmlDigSig.Verify( Load( Replace( signed, from, to ) ) ).IsValid );
+        Assert.True( XmlDigSig.Verify( Load( signed ), allowedXPaths: Allowed ).IsValid );
+        Assert.False( XmlDigSig.Verify( Load( Replace( signed, from, to ) ), allowedXPaths: Allowed ).IsValid );
+    }
+
+
+    /// <summary>
+    /// No XPath is allowed unless the caller says so, for every kind of signature.
+    /// </summary>
+    [Theory]
+    [InlineData( SignatureType.Enveloped )]
+    [InlineData( SignatureType.Enveloping )]
+    [InlineData( SignatureType.Detached )]
+    public async Task XPathMustBeAllowed( SignatureType type )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = Load( await SignAsync( b, type, SignatureProfile.XmlDigSig, Xml ) );
+
+        foreach ( var allowed in new XPathExclusion[]?[] { null, [], [ Exclude( "not( ancestor-or-self::other )" ) ] } )
+        {
+            if ( type == SignatureType.Detached )
+            {
+                Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), signed, allowed ) );
+                Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), signed, b.Certificate, allowed ) );
+                continue;
+            }
+
+            var result = type == SignatureType.Enveloping
+                ? XmlDigSig.VerifyEnveloping( signed, b.Certificate, allowed )
+                : XmlDigSig.Verify( signed, b.Certificate, allowed );
+
+            var signature = Assert.Single( result.Signatures );
+            Assert.False( result.IsValid );
+            Assert.False( signature.IsValid );
+            Assert.Contains( "XPath transform which is not allowed: not( ancestor-or-self::", signature.Error );
+            Assert.Null( signature.Certificate );
+            Assert.Null( signature.SignedDocument );
+            Assert.Null( signature.SignedObject );
+        }
+
+        if ( type == SignatureType.Enveloped )
+        {
+            Assert.False( XmlDigSig.VerifyAll( signed ) );
+            Assert.False( XmlDigSig.VerifyAll( signed, b.Certificate ) );
+            Assert.True( XmlDigSig.VerifyAll( signed, Allowed ) );
+            Assert.True( XmlDigSig.VerifyAll( signed, b.Certificate, Allowed ) );
+        }
+    }
+
+
+    /// <summary>
+    /// Every XPath of a signature must be allowed, not only one of them.
+    /// </summary>
+    [Fact]
+    public async Task EveryXPathMustBeAllowed()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var first = Exclude( "not( ancestor-or-self::ds:Signature )" );
+        var second = Exclude( "not( ancestor-or-self::total )" );
+
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( Xml ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Certificate = b.Certificate,
+            ReferenceTransforms = [ first.ToTransform(), second.ToTransform() ],
+        }, cancellationToken: TestContext.Current.CancellationToken );
+
+        Assert.False( XmlDigSig.Verify( signed, b.Certificate, [ first ] ).IsValid );
+        Assert.False( XmlDigSig.Verify( signed, b.Certificate, [ second ] ).IsValid );
+        Assert.True( XmlDigSig.Verify( signed, b.Certificate, [ second, first ] ).IsValid );
+    }
+
+
+    /// <summary>
+    /// Expressions are the same when their names are, whatever the prefixes: a
+    /// prefix by itself means nothing.
+    /// </summary>
+    [Theory]
+    [InlineData( "not(ancestor-or-self::sig:Signature)", "sig", XmlNs.DigSig, true )]
+    [InlineData( " not ( ancestor-or-self :: sig:Signature )\n", "sig", XmlNs.DigSig, true )]
+    [InlineData( "not( ancestor-or-self::ds:Signature )", "ds", "urn:other", false )]
+    [InlineData( "not( ancestor-or-self::sig:Signature )", "sig", "urn:other", false )]
+    [InlineData( "not( ancestor-or-self::Signature )", "ds", XmlNs.DigSig, false )]
+    [InlineData( "not( ancestor-or-self::ds:signature )", "ds", XmlNs.DigSig, false )]
+    [InlineData( "not( ancestor-or-self::ds:* )", "ds", XmlNs.DigSig, false )]
+    [InlineData( "not( ancestor-or-self::ds:Signature ) and true()", "ds", XmlNs.DigSig, false )]
+    [InlineData( "not( ancestor::ds:Signature )", "ds", XmlNs.DigSig, false )]
+    public async Task AllowedXPathIsComparedByNamespace( string xpath, string prefix, string ns, bool isAllowed )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = Load( await SignAsync( b, SignatureType.Enveloped, SignatureProfile.XmlDigSig, Xml ) );
+
+        Assert.Equal( isAllowed, XmlDigSig.Verify( signed, b.Certificate, [ Exclude( xpath, prefix, ns ) ] ).IsValid );
+    }
+
+
+    /// <summary>
+    /// The document, the signature's XPath and the validating code can each have
+    /// their own prefix for the same namespace.
+    /// </summary>
+    [Theory]
+    [InlineData( "<x:root xmlns:x='urn:xx'><x:signed>1</x:signed><x:unsigned>2</x:unsigned></x:root>", "x" )]
+    [InlineData( "<x:root xmlns:x='urn:xx'><x:signed>1</x:signed><x:unsigned>2</x:unsigned></x:root>", "s" )]
+    [InlineData( "<root xmlns='urn:xx'><signed>1</signed><unsigned>2</unsigned></root>", "s" )]
+    [InlineData( "<ns:root xmlns:ns='urn:other' xmlns:x='urn:xx'><x:signed>1</x:signed><x:unsigned>2</x:unsigned></ns:root>", "x" )]
+    public async Task DocumentCanUseOtherPrefixes( string xml, string signedPrefix )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var doc = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( xml ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Certificate = b.Certificate,
+            ReferenceTransforms = [ Exclude( $"not( ancestor-or-self::{signedPrefix}:unsigned )", signedPrefix, "urn:xx" ).ToTransform() ],
+        }, cancellationToken: TestContext.Current.CancellationToken );
+
+        var signed = doc.OuterXml;
+        XPathExclusion[] allowed =
+        [
+            new XPathExclusion()
+            {
+                XPath = "not( ancestor-or-self::ns:unsigned )",
+                Namespaces = new() { { "ns", "urn:xx" } },
+            },
+        ];
+
+        var result = Assert.Single( XmlDigSig.Verify( Load( signed ), b.Certificate, allowed ).Signatures );
+        Assert.True( result.IsValid, result.Error );
+        Assert.Single( result.SignedDocument!.GetElementsByTagName( "signed", "urn:xx" ) );
+        Assert.Empty( result.SignedDocument.GetElementsByTagName( "unsigned", "urn:xx" ) );
+
+        // Only what the XPath leaves out can change
+        Assert.True( XmlDigSig.Verify( Load( Replace( signed, "unsigned>2<", "unsigned>3<" ) ), b.Certificate, allowed ).IsValid );
+        Assert.False( XmlDigSig.Verify( Load( Replace( signed, "signed>1<", "signed>3<" ) ), b.Certificate, allowed ).IsValid );
+
+        // The same prefix and name, in another namespace
+        Assert.False( XmlDigSig.Verify( Load( signed ), b.Certificate, [ Exclude( "not( ancestor-or-self::ns:unsigned )", "ns", "urn:other" ) ] ).IsValid );
+    }
+
+
+    /// <summary>
+    /// Other software often declares the prefix on <c>ds:Signature</c>, and not on
+    /// the XPath element. What it is there is not always signed, so an expression
+    /// must still be allowed by its namespace.
+    /// </summary>
+    [Fact]
+    public void PrefixCanBeDeclaredOnAnAncestor()
+    {
+        using var rsa = RSA.Create( 2048 );
+        var doc = Load( SignWithDotNet( rsa, Xml, indent: true ) );
+        var xpath = (XmlElement) doc.SelectSingleNode( "//ds:XPath", XmlNs.CreateManager() )!;
+
+        Assert.Equal( XmlNs.DigSig, xpath.GetAttribute( "xmlns:ds" ) );
+        xpath.RemoveAttribute( "xmlns:ds" );
+        var signed = doc.OuterXml;
+        Assert.Contains( "<ds:XPath>", signed );
+
+        var result = Assert.Single( XmlDigSig.Verify( Load( signed ), allowedXPaths: Allowed ).Signatures );
+        Assert.True( result.IsValid, result.Error );
+        Assert.Equal( Xml, result.SignedDocument!.OuterXml );
+
+        // Allowed under another prefix
+        Assert.True( XmlDigSig.Verify( Load( signed ), null, [ Exclude( "not(ancestor-or-self::sig:Signature)", "sig" ) ] ).IsValid );
+
+        // Tampered, or not allowed
+        Assert.False( XmlDigSig.Verify( Load( Replace( signed, "<total>100", "<total>100<!-- -->0" ) ), allowedXPaths: Allowed ).IsValid );
+        Assert.False( XmlDigSig.Verify( Load( signed ) ).IsValid );
+        Assert.False( XmlDigSig.Verify( Load( Replace( signed, "<ds:XPath>", "<ds:XPath xmlns:ds='http://www.w3.org/2000/09/xmldsig#' xmlns:z='urn:z'>z:" ) ), allowedXPaths: Allowed ).IsValid );
+    }
+
+
+    /// <summary>
+    /// Literals are compared as they are: a prefix in one is only text.
+    /// </summary>
+    [Theory]
+    [InlineData( "not( self::a:x[ @id = 'a:x  y' ] )", "not( self::b:x[ @id = \"a:x  y\" ] )", true )]
+    [InlineData( "not( self::a:x[ @id = 'a:x  y' ] )", "not( self::b:x[ @id = 'b:x  y' ] )", false )]
+    [InlineData( "not( self::a:x[ @id = 'a:x  y' ] )", "not( self::b:x[ @id = 'a:x y' ] )", false )]
+    [InlineData( "not( self::a:*[ @a:n != 1.5 ] )", "not(self::b:*[@b:n!=1.5])", true )]
+    [InlineData( "not( self::a:x[ 2 - 1 ] )", "not( self::b:x[ 2 -1 ] )", true )]
+    [InlineData( "not( self::x-1 )", "not( self::x - 1 )", false )]
+    [InlineData( "not( self::a:x/.. )", "not( self::b:x/. )", false )]
+    public async Task AllowedXPathKeepsLiterals( string signedXPath, string allowedXPath, bool isAllowed )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( Xml ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Certificate = b.Certificate,
+            ReferenceTransforms = [ Exclude( signedXPath, "a", "urn:a" ).ToTransform() ],
+        }, cancellationToken: TestContext.Current.CancellationToken );
+
+        Assert.Equal( isAllowed, XmlDigSig.Verify( signed, b.Certificate, [ Exclude( allowedXPath, "b", "urn:a" ) ] ).IsValid );
+    }
+
+
+    /// <summary />
+    [Theory]
+    [InlineData( "not( self::unknown:x )" )]
+    [InlineData( "not( self::x[ . = 'open ] )" )]
+    [InlineData( "not( self::x ; )" )]
+    [InlineData( "self::ds:" )]
+    [InlineData( "" )]
+    public void InvalidAllowedXPathIsRejected( string xpath )
+    {
+        var doc = Load( Xml );
+
+        Assert.Throws<ArgumentException>( () => XmlDigSig.Verify( doc, null, [ Exclude( xpath ) ] ) );
+        Assert.Throws<ArgumentException>( () => XmlDigSig.VerifyEnveloping( doc, null, [ Exclude( xpath ) ] ) );
+        Assert.Throws<ArgumentException>( () => XmlDigSig.VerifyDetached( doc, doc, [ Exclude( xpath ) ] ) );
     }
 
 
@@ -186,11 +397,11 @@ public class XPathVerifyTests
     {
         return type switch
         {
-            SignatureType.Enveloping => XmlDigSig.VerifyEnveloping( Load( signed ), certificate ).IsValid,
+            SignatureType.Enveloping => XmlDigSig.VerifyEnveloping( Load( signed ), certificate, Allowed ).IsValid,
             SignatureType.Detached => certificate != null
-                ? XmlDigSig.VerifyDetached( Load( xml ), Load( signed ), certificate )
-                : XmlDigSig.VerifyDetached( Load( xml ), Load( signed ) ),
-            _ => XmlDigSig.Verify( Load( signed ), certificate ).IsValid,
+                ? XmlDigSig.VerifyDetached( Load( xml ), Load( signed ), certificate, Allowed )
+                : XmlDigSig.VerifyDetached( Load( xml ), Load( signed ), Allowed ),
+            _ => XmlDigSig.Verify( Load( signed ), certificate, Allowed ).IsValid,
         };
     }
 
@@ -257,9 +468,13 @@ public class XPathVerifyTests
 
 
     /// <summary />
-    private static XmlDsigXPathTransform XPath( string xpath )
+    private static XmlDsigXPathTransform XPath( string xpath ) => Exclude( xpath ).ToTransform();
+
+
+    /// <summary />
+    private static XPathExclusion Exclude( string xpath, string prefix = "ds", string ns = XmlNs.DigSig )
     {
-        return new XPathExclusion() { XPath = xpath, Namespaces = new() { { "ds", XmlNs.DigSig } } }.ToTransform();
+        return new XPathExclusion() { XPath = xpath, Namespaces = new() { { prefix, ns } } };
     }
 
 

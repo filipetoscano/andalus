@@ -9,6 +9,8 @@ namespace Andalus.Xml.Ubl.Tests;
 [Collection( nameof( Fixture ) )]
 public class UblSignature
 {
+    private static readonly List<XPathExclusion> Allowed = UblExtensionPlacement.GetXPathExclusions( "Issuer", "Buyer", "Other" );
+
     private readonly Fixture _f;
     private readonly ICryptoProvider _cp;
 
@@ -58,7 +60,7 @@ public class UblSignature
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyAll( signed );
+        bool isValid = XmlDigSig.VerifyAll( signed, Allowed );
 
         Assert.True( isValid );
     }
@@ -94,7 +96,7 @@ public class UblSignature
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
         }, cancellationToken: TestContext.Current.CancellationToken );
 
-        if ( XmlDigSig.VerifyAll( signedByIssuer ) == false )
+        if ( XmlDigSig.VerifyAll( signedByIssuer, Allowed ) == false )
             throw new InvalidOperationException( "Signature must be valid after signing" );
 
 
@@ -113,9 +115,34 @@ public class UblSignature
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyAll( signedByBuyer );
+        bool isValid = XmlDigSig.VerifyAll( signedByBuyer, Allowed );
 
         Assert.True( isValid );
+    }
+
+
+    /// <summary>
+    /// Only signatures with the roles which the caller accepts are valid.
+    /// </summary>
+    [Fact]
+    public async Task RoleMustBeAllowed()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, _f.Load( "MicroDocument.xml" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            EnvelopedSignaturePlacement = new UblExtensionPlacement( "Buyer" ),
+            Certificate = b.Certificate,
+        }, cancellationToken: TestContext.Current.CancellationToken );
+
+        Assert.True( XmlDigSig.Verify( signed, b.Certificate, UblExtensionPlacement.GetXPathExclusions( "Buyer" ) ).IsValid );
+
+        foreach ( var allowed in new[] { null, UblExtensionPlacement.GetXPathExclusions( "Issuer" ) } )
+        {
+            var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate, allowed ).Signatures );
+            Assert.False( result.IsValid );
+            Assert.Contains( "XPath transform which is not allowed", result.Error );
+        }
     }
 
 
@@ -137,12 +164,12 @@ public class UblSignature
             AddKeyInfo = KeyInfoPart.Certificate,
         }, cancellationToken: TestContext.Current.CancellationToken );
 
-        Assert.True( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
+        Assert.True( XmlDigSig.Verify( signed, b.Certificate, Allowed ).IsValid );
 
         signed.GetElementsByTagName( "UUID", UblNs.BasicUrn )[ 0 ]!.InnerXml = text;
 
-        Assert.False( XmlDigSig.Verify( signed, b.Certificate ).IsValid );
-        Assert.False( XmlDigSig.VerifyAll( signed ) );
+        Assert.False( XmlDigSig.Verify( signed, b.Certificate, Allowed ).IsValid );
+        Assert.False( XmlDigSig.VerifyAll( signed, Allowed ) );
     }
 
 
@@ -171,7 +198,7 @@ public class UblSignature
         signature.InnerXml = $"<b:ID xmlns:b='{UblNs.BasicUrn}'>other</b:ID><fake />";
         signed.DocumentElement!.AppendChild( signature );
 
-        var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+        var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate, Allowed ).Signatures );
 
         Assert.True( result.IsValid, result.Error );
         Assert.Equal( 2, signed.SelectNodes( "//*[ local-name() = 'fake' ]" )!.Count );
@@ -217,7 +244,7 @@ public class UblSignature
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
         }, cancellationToken: TestContext.Current.CancellationToken );
 
-        if ( XmlDigSig.VerifyAll( signed1 ) == false )
+        if ( XmlDigSig.VerifyAll( signed1, Allowed ) == false )
             throw new InvalidOperationException( "Signature must be valid after signing #1" );
 
 
@@ -232,7 +259,7 @@ public class UblSignature
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
         }, cancellationToken: TestContext.Current.CancellationToken );
 
-        if ( XmlDigSig.VerifyAll( signed2 ) == false )
+        if ( XmlDigSig.VerifyAll( signed2, Allowed ) == false )
             throw new InvalidOperationException( "Signature must be valid after signing #2" );
 
 
@@ -251,7 +278,7 @@ public class UblSignature
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyAll( signed3 );
+        bool isValid = XmlDigSig.VerifyAll( signed3, Allowed );
 
         Assert.True( isValid );
     }

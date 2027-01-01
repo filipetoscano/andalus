@@ -31,6 +31,60 @@ internal sealed class XPathReferences
 
 
     /// <summary>
+    /// Gives each XPath transform the prefixes declared on the elements around it,
+    /// such as <c>ds</c> on <c>ds:Signature</c>. <see cref="SignedXml" /> only reads
+    /// those on the XPath element itself, and fails on any other.
+    /// </summary>
+    /// <remarks>
+    /// Those prefixes may not be signed: what an expression means must then be
+    /// checked with <see cref="XPathAllowList" />.
+    /// </remarks>
+    public static void LoadNamespaces( SignedXml signedXml, XmlElement signatureElement )
+    {
+        var ns = XmlNs.CreateManager();
+        var references = signedXml.SignedInfo!.References.Cast<Reference>().ToArray();
+        var elements = signatureElement.SelectNodes( "ds:SignedInfo/ds:Reference", ns )!;
+
+        if ( elements.Count != references.Length )
+            throw new CryptographicException( "The references of the signature were not all read." );
+
+        for ( var i = 0; i < references.Length; i++ )
+        {
+            var chain = references[ i ].TransformChain;
+            var transforms = elements[ i ]!.SelectNodes( "ds:Transforms/ds:Transform", ns )!;
+
+            if ( transforms.Count != chain.Count )
+                throw new CryptographicException( "The transforms of the signature were not all read." );
+
+            for ( var j = 0; j < chain.Count; j++ )
+            {
+                if ( chain[ j ] is XmlDsigXPathTransform transform )
+                    LoadNamespaces( transform, transforms[ j ]! );
+            }
+        }
+    }
+
+
+    /// <summary />
+    private static void LoadNamespaces( XmlDsigXPathTransform transform, XmlNode transformElement )
+    {
+        // The same one which the transform has read
+        var source = transformElement.ChildNodes.OfType<XmlElement>().First( x => x.LocalName == "XPath" );
+        var element = (XmlElement) source.CloneNode( true );
+
+        foreach ( var (prefix, uri) in source.CreateNavigator()!.GetNamespacesInScope( XmlNamespaceScope.ExcludeXml ) )
+        {
+            if ( prefix.Length > 0 )
+                element.SetAttribute( "xmlns:" + prefix, uri );
+        }
+
+        var parent = source.OwnerDocument.CreateElement( "Transform" );
+        parent.AppendChild( element );
+        transform.LoadInnerXml( parent.ChildNodes );
+    }
+
+
+    /// <summary>
     /// Takes these references out of the signature, so that checking it does not
     /// check their digests. Its value is still checked over the whole of
     /// <c>ds:SignedInfo</c>, these references included.

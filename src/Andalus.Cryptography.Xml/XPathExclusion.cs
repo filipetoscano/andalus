@@ -3,13 +3,21 @@ using System.Xml;
 
 namespace Andalus.Cryptography.Xml;
 
-/// <summary />
+/// <summary>
+/// An XPath transform, which leaves content out of a signature: to sign with, or
+/// to allow when verifying.
+/// </summary>
 public class XPathExclusion
 {
-    /// <summary />
+    /// <summary>
+    /// Expression which is true for the content to sign, such as
+    /// <c>not( ancestor-or-self::ds:Signature )</c>.
+    /// </summary>
     public required string XPath { get; set; }
 
-    /// <summary />
+    /// <summary>
+    /// Namespaces of the prefixes in <see cref="XPath" />, by prefix.
+    /// </summary>
     public Dictionary<string, string>? Namespaces { get; set; }
 
 

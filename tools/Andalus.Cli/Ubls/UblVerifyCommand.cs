@@ -1,5 +1,6 @@
 ﻿using Andalus.Cryptography;
 using Andalus.Cryptography.Xml;
+using Andalus.Xml.Ubl;
 using McMaster.Extensions.CommandLineUtils;
 using Spectre.Console;
 using System.ComponentModel.DataAnnotations;
@@ -30,6 +31,10 @@ public class UblVerifyCommand
     public string? InputPath { get; set; }
 
     /// <summary />
+    [Option( "-r|--role", CommandOptionType.MultipleValue, Description = "Role of a signature to accept; repeat for several (default: Issuer)" )]
+    public string[]? Roles { get; set; }
+
+    /// <summary />
     [Option( "-d|--detailed", CommandOptionType.NoValue, Description = "" )]
     public bool Detailed { get; set; }
 
@@ -55,7 +60,8 @@ public class UblVerifyCommand
         /*
          * 
          */
-        var result = XmlDigSig.Verify( doc );
+        var roles = this.Roles is { Length: > 0 } ? this.Roles : [ "Issuer" ];
+        var result = XmlDigSig.Verify( doc, allowedXPaths: UblExtensionPlacement.GetXPathExclusions( roles ) );
 
         if ( this.InJson == true )
         {
@@ -103,6 +109,10 @@ public class UblVerifyCommand
         if ( isOk == false )
         {
             AnsiConsole.MarkupLine( "[red]nok[/]: signature is invalid" );
+
+            foreach ( var signature in result.Signatures.Where( x => x.Error != null ) )
+                AnsiConsole.MarkupLine( "[red]nok[/]: " + Markup.Escape( signature.Error! ) );
+
             return 1;
         }
 

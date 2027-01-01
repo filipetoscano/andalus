@@ -162,7 +162,7 @@ public class EnvelopedTests
         /*
          * 
          */
-        var result = XmlDigSig.Verify( second );
+        var result = XmlDigSig.Verify( second, allowedXPaths: [ exclude ] );
 
         Assert.True( result.IsValid );
 

@@ -657,14 +657,16 @@ public class VerifyTests
         var reference = new Reference( uri );
         reference.AddTransform( new XmlDsigEnvelopedSignatureTransform() );
 
+        var exclude = new XPathExclusion() { XPath = "not( self::text()[ . = 'none' ] )" };
+
         if ( xpath == true )
-            reference.AddTransform( new XPathExclusion() { XPath = "not( self::text()[ . = 'none' ] )" }.ToTransform() );
+            reference.AddTransform( exclude.ToTransform() );
 
         signedXml.AddReference( reference );
         signedXml.ComputeSignature();
         doc.DocumentElement!.AppendChild( doc.ImportNode( signedXml.GetXml(), true ) );
 
-        var result = Assert.Single( XmlDigSig.Verify( doc ).Signatures );
+        var result = Assert.Single( XmlDigSig.Verify( doc, allowedXPaths: [ exclude ] ).Signatures );
 
         Assert.True( result.IsValid, result.Error );
         Assert.Equal( "value", result.SignedDocument!.DocumentElement!.InnerText.Trim() );
@@ -680,15 +682,16 @@ public class VerifyTests
     public async Task SignedContentWhichIsNotADocumentIsNull()
     {
         var b = _f.Get( KeyType.EcdsaP256 );
+        var exclude = new XPathExclusion() { XPath = "self::text()" };
 
         var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
-            ReferenceTransforms = [ new XPathExclusion() { XPath = "self::text()" }.ToTransform() ],
+            ReferenceTransforms = [ exclude.ToTransform() ],
         }, cancellationToken: TestContext.Current.CancellationToken );
 
-        var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+        var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate, [ exclude ] ).Signatures );
 
         Assert.True( result.IsValid, result.Error );
         Assert.Null( result.SignedDocument );

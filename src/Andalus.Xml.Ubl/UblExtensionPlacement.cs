@@ -23,7 +23,29 @@ public class UblExtensionPlacement : IEnvelopedSignaturePlacement
     /// <inheritdoc />
     public List<Transform>? GetTransforms()
     {
-        var sigId = "urn:oasis:names:specification:ubl:signature:" + _role;
+        return GetXPathExclusions( _role ).Select( x => (Transform) x.ToTransform() ).ToList();
+    }
+
+
+    /// <summary>
+    /// The XPath transforms in signatures with these roles, to allow them when
+    /// verifying: see <see cref="XmlDigSig.Verify" />.
+    /// </summary>
+    /// <remarks>
+    /// Each signature leaves out the extensions and <c>cac:Signature</c> of other
+    /// signatures, so that they can be added later.
+    /// </remarks>
+    /// <param name="roles">Roles, as given when signing.</param>
+    public static List<XPathExclusion> GetXPathExclusions( params string[] roles )
+    {
+        return roles.SelectMany( GetXPathExclusions ).ToList();
+    }
+
+
+    /// <summary />
+    private static IEnumerable<XPathExclusion> GetXPathExclusions( string role )
+    {
+        var sigId = "urn:oasis:names:specification:ubl:signature:" + role;
 
         var excludeOtherUblSigs = new XPathExclusion()
         {
@@ -45,10 +67,7 @@ public class UblExtensionPlacement : IEnvelopedSignaturePlacement
             }
         };
 
-        return [
-            excludeOtherSigs.ToTransform(),
-            excludeOtherUblSigs.ToTransform(),
-        ];
+        return [ excludeOtherSigs, excludeOtherUblSigs ];
     }
 
 

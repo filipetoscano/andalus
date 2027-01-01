@@ -35,6 +35,10 @@ public class XmlDigSig
     /// Trusted certificate which must have made every signature. When <c>null</c>,
     /// each signature is checked against the key in its own <c>ds:KeyInfo</c>.
     /// </param>
+    /// <param name="allowedXPaths">
+    /// XPath transforms which signatures may have: none, when <c>null</c>. They are
+    /// compared by namespace, whatever prefixes they use.
+    /// </param>
     /// <remarks>
     /// <para>
     /// Without <paramref name="certificate" />, a valid result proves only that the
@@ -54,15 +58,24 @@ public class XmlDigSig
     /// <c>ds:Signature</c>, such as in <c>ds:Object</c> or <c>ds:KeyInfo</c>, and
     /// the signature stays valid.
     /// </para>
+    /// <para>
+    /// An XPath transform leaves content out of the signature, which anyone can then
+    /// change. A signature with one which is not in <paramref name="allowedXPaths" />
+    /// is not valid, and <see cref="VerifySignatureResult.Error" /> says which.
+    /// </para>
     /// </remarks>
-    public static VerifyResult Verify( XmlDocument document, X509Certificate2? certificate = null )
+    /// <exception cref="ArgumentException">
+    /// An allowed XPath is not valid, or has a prefix without a namespace.
+    /// </exception>
+    public static VerifyResult Verify( XmlDocument document, X509Certificate2? certificate = null, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
         Check( nameof( document ), document );
+        var allowed = new XPathAllowList( allowedXPaths );
 
         var sigs = new List<VerifySignatureResult>();
 
         foreach ( XmlElement signatureElement in document.SelectNodes( " //ds:Signature ", XmlNs.CreateManager() )! )
-            sigs.Add( VerifySignature( document, signatureElement, certificate, enveloping: false ) );
+            sigs.Add( VerifySignature( document, signatureElement, certificate, allowed, enveloping: false ) );
 
         return new VerifyResult()
         {
@@ -82,9 +95,9 @@ public class XmlDigSig
     /// This proves only that the document was not changed since it was signed,
     /// not who signed it: see <see cref="Verify" />.
     /// </remarks>
-    public static bool VerifyAll( XmlDocument document )
+    public static bool VerifyAll( XmlDocument document, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
-        return Verify( document ).IsValid;
+        return Verify( document, null, allowedXPaths ).IsValid;
     }
 
 
@@ -94,9 +107,9 @@ public class XmlDigSig
     /// <remarks>
     /// See <see cref="Verify" />.
     /// </remarks>
-    public static bool VerifyAll( XmlDocument document, X509Certificate2 certificate )
+    public static bool VerifyAll( XmlDocument document, X509Certificate2 certificate, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
-        return Verify( document, certificate ).IsValid;
+        return Verify( document, certificate, allowedXPaths ).IsValid;
     }
 
 
@@ -109,14 +122,19 @@ public class XmlDigSig
     /// Trusted certificate which must have made the signature. When <c>null</c>,
     /// the key in the signature's <c>ds:KeyInfo</c> is used: see <see cref="Verify" />.
     /// </param>
+    /// <param name="allowedXPaths">
+    /// XPath transforms which signatures may have, whatever prefixes they use. A
+    /// signature with any other is not valid: see <see cref="Verify" />.
+    /// </param>
     /// <remarks>
     /// Read the signed content from <see cref="VerifySignatureResult.SignedObject" />
     /// only: other elements in the document, including other <c>ds:Object</c>
     /// elements, are not signed.
     /// </remarks>
-    public static VerifyResult VerifyEnveloping( XmlDocument document, X509Certificate2? certificate = null )
+    public static VerifyResult VerifyEnveloping( XmlDocument document, X509Certificate2? certificate = null, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
         Check( nameof( document ), document );
+        var allowed = new XPathAllowList( allowedXPaths );
 
         var root = document.DocumentElement;
 
@@ -130,7 +148,7 @@ public class XmlDigSig
             };
         }
 
-        var sig = VerifySignature( document, root, certificate, enveloping: true );
+        var sig = VerifySignature( document, root, certificate, allowed, enveloping: true );
 
         return new VerifyResult()
         {
@@ -150,9 +168,9 @@ public class XmlDigSig
     /// This proves only that the document was not changed since it was signed,
     /// not who signed it: see <see cref="Verify" />.
     /// </remarks>
-    public static bool VerifyDetached( XmlDocument document, XmlDocument detached )
+    public static bool VerifyDetached( XmlDocument document, XmlDocument detached, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
-        return VerifyDetachedCore( document, detached, null );
+        return VerifyDetachedCore( document, detached, null, allowedXPaths );
     }
 
 
@@ -163,24 +181,25 @@ public class XmlDigSig
     /// <remarks>
     /// The signature must sign the whole document (a reference with <c>URI=""</c>).
     /// </remarks>
-    public static bool VerifyDetached( XmlDocument document, XmlDocument detached, X509Certificate2 certificate )
+    public static bool VerifyDetached( XmlDocument document, XmlDocument detached, X509Certificate2 certificate, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
-        return VerifyDetachedCore( document, detached, certificate );
+        return VerifyDetachedCore( document, detached, certificate, allowedXPaths );
     }
 
 
     /// <summary />
-    private static bool VerifyDetachedCore( XmlDocument document, XmlDocument detached, X509Certificate2? certificate )
+    private static bool VerifyDetachedCore( XmlDocument document, XmlDocument detached, X509Certificate2? certificate, IEnumerable<XPathExclusion>? allowedXPaths )
     {
         Check( nameof( document ), document );
         Check( nameof( detached ), detached );
+        var allowed = new XPathAllowList( allowedXPaths );
 
         var signatureElement = detached.DocumentElement;
 
         if ( signatureElement == null )
             return false;
 
-        return VerifySignature( document, signatureElement, certificate, enveloping: false ).IsValid;
+        return VerifySignature( document, signatureElement, certificate, allowed, enveloping: false ).IsValid;
     }
 
 
@@ -191,6 +210,7 @@ public class XmlDigSig
     /// <param name="document">Document which references without a fragment resolve to.</param>
     /// <param name="signatureElement">Signature.</param>
     /// <param name="certificate">Trusted certificate, or <c>null</c> to use the signature's key info.</param>
+    /// <param name="allowed">XPath transforms which the signature may have.</param>
     /// <param name="enveloping">
     /// Whether the signature must sign one of its own <c>ds:Object</c> elements;
     /// otherwise, it must sign the whole document.
@@ -199,11 +219,12 @@ public class XmlDigSig
         XmlDocument document,
         XmlElement signatureElement,
         X509Certificate2? certificate,
+        XPathAllowList allowed,
         bool enveloping )
     {
         try
         {
-            return VerifySignatureCore( document, signatureElement, certificate, enveloping );
+            return VerifySignatureCore( document, signatureElement, certificate, allowed, enveloping );
         }
         catch ( Exception ex ) when ( IsMalformedSignature( ex ) == true )
         {
@@ -239,10 +260,28 @@ public class XmlDigSig
         XmlDocument document,
         XmlElement signatureElement,
         X509Certificate2? certificate,
+        XPathAllowList allowed,
         bool enveloping )
     {
         var signedXml = CreateSignedXml( document );
         signedXml.LoadXml( signatureElement );
+        XPathReferences.LoadNamespaces( signedXml, signatureElement );
+
+
+        /*
+         * Checked before anything else, so that an XPath which is not allowed is
+         * never evaluated.
+         */
+        if ( allowed.Check( signedXml ) is { } notAllowed )
+        {
+            return new VerifySignatureResult()
+            {
+                Id = signatureElement.GetAttribute( "Id" ),
+                IsValid = false,
+                SignatureElement = signatureElement,
+                Error = notAllowed,
+            };
+        }
 
 
         /*
