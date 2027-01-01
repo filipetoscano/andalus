@@ -160,46 +160,50 @@ public class XmlDigSig
 
 
     /// <summary>
-    /// Verifies a detached signature of <paramref name="document" />, against the
-    /// key in the signature's <c>ds:KeyInfo</c>.
+    /// Verifies a detached signature of <paramref name="document" />: it must sign
+    /// the whole document (a reference with <c>URI=""</c>).
     /// </summary>
+    /// <param name="document">Document which was signed.</param>
+    /// <param name="detached">Signature: its document element is a <c>ds:Signature</c>.</param>
+    /// <param name="certificate">
+    /// Trusted certificate which must have made the signature. When <c>null</c>,
+    /// the key in the signature's <c>ds:KeyInfo</c> is used: see <see cref="Verify" />.
+    /// </param>
+    /// <param name="allowedXPaths">
+    /// XPath transforms which signatures may have, whatever prefixes they use. A
+    /// signature with any other is not valid: see <see cref="Verify" />.
+    /// </param>
     /// <remarks>
-    /// The signature must sign the whole document (a reference with <c>URI=""</c>).
-    /// This proves only that the document was not changed since it was signed,
-    /// not who signed it: see <see cref="Verify" />.
+    /// Read the signed content from <see cref="VerifySignatureResult.SignedDocument" />,
+    /// not from <paramref name="document" />: it can have content which the
+    /// signature's transforms leave out, and comments which split its text.
     /// </remarks>
-    public static bool VerifyDetached( XmlDocument document, XmlDocument detached, IEnumerable<XPathExclusion>? allowedXPaths = null )
-    {
-        return VerifyDetachedCore( document, detached, null, allowedXPaths );
-    }
-
-
-    /// <summary>
-    /// Verifies a detached signature of <paramref name="document" /> against an
-    /// explicit certificate.
-    /// </summary>
-    /// <remarks>
-    /// The signature must sign the whole document (a reference with <c>URI=""</c>).
-    /// </remarks>
-    public static bool VerifyDetached( XmlDocument document, XmlDocument detached, X509Certificate2 certificate, IEnumerable<XPathExclusion>? allowedXPaths = null )
-    {
-        return VerifyDetachedCore( document, detached, certificate, allowedXPaths );
-    }
-
-
-    /// <summary />
-    private static bool VerifyDetachedCore( XmlDocument document, XmlDocument detached, X509Certificate2? certificate, IEnumerable<XPathExclusion>? allowedXPaths )
+    public static VerifyResult VerifyDetached( XmlDocument document, XmlDocument detached, X509Certificate2? certificate = null, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
         Check( nameof( document ), document );
         Check( nameof( detached ), detached );
         var allowed = new XPathAllowList( allowedXPaths );
 
-        var signatureElement = detached.DocumentElement;
+        var root = detached.DocumentElement;
 
-        if ( signatureElement == null )
-            return false;
+        if ( root == null || root.LocalName != "Signature" || root.NamespaceURI != XmlNs.DigSig )
+        {
+            return new VerifyResult()
+            {
+                IsValid = false,
+                HasSignatures = IsSigned( detached ),
+                Signatures = [],
+            };
+        }
 
-        return VerifySignature( document, signatureElement, certificate, allowed, enveloping: false ).IsValid;
+        var sig = VerifySignature( document, root, certificate, allowed, enveloping: false );
+
+        return new VerifyResult()
+        {
+            IsValid = sig.IsValid,
+            HasSignatures = true,
+            Signatures = [ sig ],
+        };
     }
 
 

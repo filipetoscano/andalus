@@ -32,6 +32,8 @@ Verifying
   `ds:Signature` (in `ds:Object` or `ds:KeyInfo`) and it stays valid, so a query
   such as `//total` could find content which nobody signed. `VerifyAll` only
   returns whether the signatures are valid: use `Verify` to read the content.
+* **Detached content**: read it from `VerifySignatureResult.SignedDocument` too.
+  The document you verified can have content which the signature leaves out.
 * **Allowed XPath transforms**: an XPath transform leaves content out of the
   signature, which anyone can then change. A signature with one is valid only if
   it is in the `allowedXPaths` which you pass; otherwise,

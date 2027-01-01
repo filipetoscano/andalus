@@ -414,7 +414,7 @@ public class XadesVerifyTests
     private static (bool IsValid, VerifySignatureResult? Result) Verify( XmlDocument doc, XmlDocument signed, SignatureType signatureType, X509Certificate2? certificate )
     {
         if ( signatureType == SignatureType.Detached )
-            return (certificate != null ? XmlDigSig.VerifyDetached( doc, signed, certificate ) : XmlDigSig.VerifyDetached( doc, signed ), null);
+            return (XmlDigSig.VerifyDetached( doc, signed, certificate ).IsValid, null);
 
         var result = signatureType == SignatureType.Enveloping
             ? XmlDigSig.VerifyEnveloping( signed, certificate )

@@ -56,7 +56,7 @@ public class DetachedTests
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyDetached( doc, signature );
+        bool isValid = XmlDigSig.VerifyDetached( doc, signature ).IsValid;
         Assert.True( isValid );
     }
 
@@ -93,7 +93,7 @@ public class DetachedTests
             AddKeyInfo = KeyInfoPart.Certificate | KeyInfoPart.SubjectName,
         }, cancellationToken: TestContext.Current.CancellationToken );
 
-        if ( XmlDigSig.VerifyDetached( doc, signature ) == false )
+        if ( XmlDigSig.VerifyDetached( doc, signature ).IsValid == false )
             throw new InvalidOperationException( "Signature must be valid after signing" );
 
 
@@ -107,7 +107,7 @@ public class DetachedTests
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyDetached( doc, signature );
+        bool isValid = XmlDigSig.VerifyDetached( doc, signature ).IsValid;
         Assert.False( isValid );
     }
 
@@ -146,7 +146,7 @@ public class DetachedTests
         /*
          * 
          */
-        bool isValid = XmlDigSig.VerifyDetached( doc, signature, b.Certificate );
+        bool isValid = XmlDigSig.VerifyDetached( doc, signature, b.Certificate ).IsValid;
 
         Assert.True( isValid );
     }

@@ -65,8 +65,8 @@ public class VerifySignatureResult
     public XmlElement? SignedObject { get; init; }
 
     /// <summary>
-    /// For an enveloped signature, when valid: a copy of the content it signs,
-    /// without the signature itself and whatever else its transforms leave out.
+    /// For an enveloped or detached signature, when valid: a copy of the content it
+    /// signs, without the signature itself and whatever else its transforms leave out.
     /// Signed content must be read from this document, not from the verified one.
     /// </summary>
     /// <remarks>

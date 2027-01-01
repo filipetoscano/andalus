@@ -87,9 +87,57 @@ public class TamperTests
     {
         var signed = await SignAsync( SignatureType.Detached );
 
-        Assert.True( XmlDigSig.VerifyDetached( Load( Xml ), Load( signed ), Certificate ) );
-        Assert.False( XmlDigSig.VerifyDetached( Load( "<!DOCTYPE invoice [<!ATTLIST total currency CDATA 'USD'>]>" + Xml ), Load( signed ), Certificate ) );
-        Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), Load( "<!DOCTYPE Signature>" + signed ), Certificate ) );
+        Assert.True( XmlDigSig.VerifyDetached( Load( Xml ), Load( signed ), Certificate ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( Load( "<!DOCTYPE invoice [<!ATTLIST total currency CDATA 'USD'>]>" + Xml ), Load( signed ), Certificate ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), Load( "<!DOCTYPE Signature>" + signed ), Certificate ).IsValid );
+    }
+
+
+    /// <summary>
+    /// The result of a detached signature says what was signed, and by whom.
+    /// </summary>
+    [Theory]
+    [InlineData( "1000<", "10<!-- -->00<" )]
+    [InlineData( "1000<", "10<![CDATA[00]]><" )]
+    [InlineData( "</total>", "</total><unsigned>2</unsigned>" )]
+    public async Task DetachedSignedDocumentIsWhatWasSigned( string from, string to )
+    {
+        var signed = Load( await SignAsync( SignatureType.Detached, xpath: true ) );
+
+        foreach ( var certificate in new[] { Certificate, null } )
+        {
+            var result = XmlDigSig.VerifyDetached( Load( Replace( Xml, from, to ) ), signed, certificate, [ Exclusion ] );
+            var signature = Assert.Single( result.Signatures );
+
+            Assert.True( result.IsValid, signature.Error );
+            Assert.True( result.HasSignatures );
+            Assert.Equal( Xml, signature.SignedDocument!.OuterXml );
+            Assert.Equal( "1000", signature.SignedDocument.GetElementsByTagName( "total" )[ 0 ]!.FirstChild!.Value );
+            Assert.Equal( Certificate.Thumbprint, signature.Certificate!.Thumbprint );
+            Assert.Null( signature.SignedObject );
+        }
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task DetachedWhichIsNotValidSaysWhy()
+    {
+        var signed = Load( await SignAsync( SignatureType.Detached, xpath: true ) );
+
+        var notAllowed = Assert.Single( XmlDigSig.VerifyDetached( Load( Xml ), signed, Certificate ).Signatures );
+        Assert.Contains( "XPath transform which is not allowed", notAllowed.Error );
+
+        var changed = Assert.Single( XmlDigSig.VerifyDetached( Load( Replace( Xml, "1000", "2000" ) ), signed, Certificate, [ Exclusion ] ).Signatures );
+        Assert.False( changed.IsValid );
+        Assert.Null( changed.SignedDocument );
+        Assert.Null( changed.Certificate );
+
+        // Not a signature
+        var none = XmlDigSig.VerifyDetached( Load( Xml ), Load( Xml ), Certificate );
+        Assert.False( none.IsValid );
+        Assert.False( none.HasSignatures );
+        Assert.Empty( none.Signatures );
     }
 
 
@@ -181,9 +229,9 @@ public class TamperTests
         var value = Convert.ToBase64String( rsa.SignData( Canonicalize( signedInfo ), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1 ) );
         var signature = SignatureWith( signedInfo, value );
 
-        Assert.True( XmlDigSig.VerifyDetached( Load( Xml ), Load( signature ) ) );
-        Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), Load( Replace( signature, "</KeyInfo>", "<KeyName>other</KeyName></KeyInfo>" ) ) ) );
-        Assert.False( XmlDigSig.VerifyDetached( Load( Replace( Xml, "1000", "2000" ) ), Load( signature ) ) );
+        Assert.True( XmlDigSig.VerifyDetached( Load( Xml ), Load( signature ) ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), Load( Replace( signature, "</KeyInfo>", "<KeyName>other</KeyName></KeyInfo>" ) ) ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( Load( Replace( Xml, "1000", "2000" ) ), Load( signature ) ).IsValid );
     }
 
 

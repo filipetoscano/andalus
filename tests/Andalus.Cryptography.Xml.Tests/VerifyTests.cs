@@ -81,10 +81,10 @@ public class VerifyTests
 
         var signature = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, signer.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions(), cancellationToken: TestContext.Current.CancellationToken );
 
-        Assert.True( XmlDigSig.VerifyDetached( doc, signature, signer.Certificate ) );
-        Assert.False( XmlDigSig.VerifyDetached( doc, signature, other.Certificate ) );
-        Assert.False( XmlDigSig.VerifyDetached( doc, new XmlDocument() { PreserveWhitespace = true } ) );
-        Assert.False( XmlDigSig.VerifyDetached( doc, new XmlDocument() { PreserveWhitespace = true }, signer.Certificate ) );
+        Assert.True( XmlDigSig.VerifyDetached( doc, signature, signer.Certificate ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( doc, signature, other.Certificate ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( doc, new XmlDocument() { PreserveWhitespace = true } ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( doc, new XmlDocument() { PreserveWhitespace = true }, signer.Certificate ).IsValid );
     }
 
 
@@ -211,8 +211,8 @@ public class VerifyTests
         var enveloping = await SignEnvelopingAsync( b, "<order><amount>10</amount></order>" );
         var unrelated = Load( "<anything>else</anything>" );
 
-        Assert.False( XmlDigSig.VerifyDetached( unrelated, enveloping, b.Certificate ) );
-        Assert.False( XmlDigSig.VerifyDetached( unrelated, enveloping ) );
+        Assert.False( XmlDigSig.VerifyDetached( unrelated, enveloping, b.Certificate ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( unrelated, enveloping ).IsValid );
     }
 
 
@@ -324,7 +324,7 @@ public class VerifyTests
         var isValid = signatureType switch
         {
             SignatureType.Enveloping => XmlDigSig.VerifyEnveloping( signed, b.Certificate ).IsValid,
-            SignatureType.Detached => XmlDigSig.VerifyDetached( doc, signed, b.Certificate ),
+            SignatureType.Detached => XmlDigSig.VerifyDetached( doc, signed, b.Certificate ).IsValid,
             _ => XmlDigSig.VerifyAll( signed, b.Certificate ),
         };
 
@@ -387,8 +387,8 @@ public class VerifyTests
         var detached = await XmlDigSig.SignAsync( SignatureType.Detached, doc, _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions(), cancellationToken: TestContext.Current.CancellationToken );
         Break( detached, "unknown SignatureMethod" );
 
-        Assert.False( XmlDigSig.VerifyDetached( doc, detached, b.Certificate ) );
-        Assert.False( XmlDigSig.VerifyDetached( doc, detached ) );
+        Assert.False( XmlDigSig.VerifyDetached( doc, detached, b.Certificate ).IsValid );
+        Assert.False( XmlDigSig.VerifyDetached( doc, detached ).IsValid );
     }
 
 

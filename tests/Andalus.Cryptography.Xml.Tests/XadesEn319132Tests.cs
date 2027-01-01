@@ -131,7 +131,7 @@ public class XadesEn319132Tests
         /*
          *
          */
-        Assert.True( XmlDigSig.VerifyDetached( doc, detached ) );
+        Assert.True( XmlDigSig.VerifyDetached( doc, detached ).IsValid );
         AssertXadesStructure( detached );
     }
 

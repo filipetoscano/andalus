@@ -186,8 +186,8 @@ public class XPathVerifyTests
         {
             if ( type == SignatureType.Detached )
             {
-                Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), signed, allowed ) );
-                Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), signed, b.Certificate, allowed ) );
+                Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), signed, null, allowed ).IsValid );
+                Assert.False( XmlDigSig.VerifyDetached( Load( Xml ), signed, b.Certificate, allowed ).IsValid );
                 continue;
             }
 
@@ -367,7 +367,7 @@ public class XPathVerifyTests
 
         Assert.Throws<ArgumentException>( () => XmlDigSig.Verify( doc, null, [ Exclude( xpath ) ] ) );
         Assert.Throws<ArgumentException>( () => XmlDigSig.VerifyEnveloping( doc, null, [ Exclude( xpath ) ] ) );
-        Assert.Throws<ArgumentException>( () => XmlDigSig.VerifyDetached( doc, doc, [ Exclude( xpath ) ] ) );
+        Assert.Throws<ArgumentException>( () => XmlDigSig.VerifyDetached( doc, doc, null, [ Exclude( xpath ) ] ) );
     }
 
 
@@ -394,9 +394,7 @@ public class XPathVerifyTests
         return type switch
         {
             SignatureType.Enveloping => XmlDigSig.VerifyEnveloping( Load( signed ), certificate, Allowed ).IsValid,
-            SignatureType.Detached => certificate != null
-                ? XmlDigSig.VerifyDetached( Load( xml ), Load( signed ), certificate, Allowed )
-                : XmlDigSig.VerifyDetached( Load( xml ), Load( signed ), Allowed ),
+            SignatureType.Detached => XmlDigSig.VerifyDetached( Load( xml ), Load( signed ), certificate, Allowed ).IsValid,
             _ => XmlDigSig.Verify( Load( signed ), certificate, Allowed ).IsValid,
         };
     }

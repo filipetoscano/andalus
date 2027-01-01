@@ -89,7 +89,7 @@ Security
 * XML signatures with an XPath transform, which includes every UBL signature, are
   valid only when you allow that XPath: see `allowedXPaths` in `XmlDigSig.Verify`.
 * Read signed content from the verification result, not from the document: from
-  `VerifySignatureResult.SignedDocument` for enveloped signatures, and
+  `VerifySignatureResult.SignedDocument` for enveloped and detached signatures, and
   `SignedObject` for enveloping ones. Other content may not be signed.
 * The memory and file providers keep private keys in memory and on disk: they are
   for development and tests.
