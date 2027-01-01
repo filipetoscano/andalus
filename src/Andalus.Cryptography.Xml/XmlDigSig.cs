@@ -128,8 +128,8 @@ public class XmlDigSig
     /// </param>
     /// <remarks>
     /// Read the signed content from <see cref="VerifySignatureResult.SignedObject" />
-    /// only: other elements in the document, including other <c>ds:Object</c>
-    /// elements, are not signed.
+    /// only, and not from <paramref name="document" />: other elements in it,
+    /// including other <c>ds:Object</c> elements, are not signed.
     /// </remarks>
     public static VerifyResult VerifyEnveloping( XmlDocument document, X509Certificate2? certificate = null, IEnumerable<XPathExclusion>? allowedXPaths = null )
     {
@@ -263,9 +263,29 @@ public class XmlDigSig
         XPathAllowList allowed,
         bool enveloping )
     {
-        var signedXml = CreateSignedXml( document );
+        /*
+         * A document type can give elements default attributes. They read as any
+         * other, but are left out of what is digested, so nobody signs them.
+         */
+        if ( document.DocumentType != null || signatureElement.OwnerDocument.DocumentType != null )
+        {
+            return new VerifySignatureResult()
+            {
+                Id = signatureElement.GetAttribute( "Id" ),
+                IsValid = false,
+                SignatureElement = signatureElement,
+                Error = "The document has a document type declaration (DTD), which is not allowed.",
+            };
+        }
+
+        var signedXml = new AndalusSignedXml( document ) { SignatureFormatValidator = ReferenceChecker.IsValidFormat };
         signedXml.LoadXml( signatureElement );
-        XPathReferences.LoadNamespaces( signedXml, signatureElement );
+
+        // SignedXml checks this too, but would not say why the signature is not valid
+        if ( ReferenceChecker.IsValidFormat( signedXml ) == false )
+            throw new CryptographicException( $"The canonicalization method '{signedXml.SignedInfo!.CanonicalizationMethod}' is not allowed, or the signature value is truncated." );
+
+        ReferenceChecker.LoadNamespaces( signedXml, signatureElement );
 
 
         /*
@@ -289,13 +309,12 @@ public class XmlDigSig
          * also has content which it does not sign, such as its own ds:Object and
          * ds:KeyInfo elements.
          */
-        CaptureTransform? capture = null;
+        var contentReference = enveloping == true
+            ? FindObjectReference( signedXml, signatureElement )
+            : FindDocumentReference( signedXml );
 
-        if ( enveloping == false && FindDocumentReference( signedXml ) is { } documentReference )
-        {
-            capture = new CaptureTransform();
-            documentReference.TransformChain.Add( capture );
-        }
+        var capture = new CaptureTransform();
+        contentReference?.TransformChain.Add( capture );
 
 
         /*
@@ -303,7 +322,7 @@ public class XmlDigSig
          * verify against it: any certificate embedded in the document is
          * attacker-controlled and must not be used instead.
          */
-        var xpathReferences = XPathReferences.Detach( signedXml );
+        var references = ReferenceChecker.Detach( signedXml );
         bool isValid;
         X509Certificate2? signer;
 
@@ -318,7 +337,7 @@ public class XmlDigSig
             signer = signingKey != null ? FindCertificate( signedXml, signingKey ) : null;
         }
 
-        isValid = xpathReferences.RestoreAndCheck( document, isValid );
+        isValid = references.RestoreAndCheck( document, signatureElement, isValid );
 
 
         /*
@@ -327,20 +346,7 @@ public class XmlDigSig
          * signature of other content (such as an enveloping signature copied into
          * the document) would vouch for a document it never signed.
          */
-        XmlElement? signedObject = null;
-
-        if ( isValid == true )
-        {
-            if ( enveloping == true )
-            {
-                signedObject = FindSignedObject( signedXml, signatureElement );
-                isValid = signedObject != null;
-            }
-            else
-            {
-                isValid = FindDocumentReference( signedXml ) != null;
-            }
-        }
+        isValid = isValid && contentReference != null;
 
 
         /*
@@ -355,14 +361,16 @@ public class XmlDigSig
             isValid = error == null;
         }
 
+        var content = isValid == true ? capture.ToDocument() : null;
+
         return new VerifySignatureResult()
         {
             Id = signatureElement.GetAttribute( "Id" ),
             IsValid = isValid,
             SignatureElement = signatureElement,
             Certificate = isValid == true ? signer : null,
-            SignedObject = isValid == true ? signedObject : null,
-            SignedDocument = isValid == true ? capture?.ToDocument() : null,
+            SignedObject = enveloping == true ? content?.DocumentElement : null,
+            SignedDocument = enveloping == false ? content : null,
             Error = error,
         };
     }
@@ -385,14 +393,14 @@ public class XmlDigSig
 
 
     /// <summary>
-    /// The <c>ds:Object</c> child of the signature which a reference signs, if any.
+    /// The reference which signs a <c>ds:Object</c> child of the signature, if any.
     /// </summary>
     /// <remarks>
     /// Reference ids resolve to a single element in the document: an id used by
     /// more than one element fails verification. So the object found here is the
     /// one whose digest was checked.
     /// </remarks>
-    private static XmlElement? FindSignedObject( SignedXml signedXml, XmlElement signatureElement )
+    private static Reference? FindObjectReference( SignedXml signedXml, XmlElement signatureElement )
     {
         foreach ( Reference reference in signedXml.SignedInfo!.References )
         {
@@ -404,7 +412,7 @@ public class XmlDigSig
             foreach ( XmlNode child in signatureElement.ChildNodes )
             {
                 if ( child is XmlElement obj && obj.LocalName == "Object" && obj.NamespaceURI == XmlNs.DigSig && obj.GetAttribute( "Id" ) == id )
-                    return obj;
+                    return reference;
             }
         }
 
@@ -432,18 +440,6 @@ public class XmlDigSig
         }
 
         return null;
-    }
-
-
-    /// <summary />
-    private static AndalusSignedXml CreateSignedXml( XmlDocument? document )
-    {
-        var signedXml = document != null ? new AndalusSignedXml( document ) : new AndalusSignedXml();
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11Transform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
-        signedXml.SafeCanonicalizationMethods.Add( SignedXml.XmlDsigXPathTransformUrl );
-
-        return signedXml;
     }
 
 
@@ -502,7 +498,7 @@ public class XmlDigSig
         /*
          * 
          */
-        var signedXml = CreateSignedXml( document );
+        var signedXml = new AndalusSignedXml( document );
 
 
         /*
@@ -545,7 +541,7 @@ public class XmlDigSig
         /*
          * 
          */
-        var signedXml = CreateSignedXml( null );
+        var signedXml = new AndalusSignedXml();
 
         string objectId = "signed-" + Guid.NewGuid().ToString();
 
@@ -598,7 +594,7 @@ public class XmlDigSig
         /*
          * 
          */
-        var signedXml = CreateSignedXml( document );
+        var signedXml = new AndalusSignedXml( document );
 
 
         /*

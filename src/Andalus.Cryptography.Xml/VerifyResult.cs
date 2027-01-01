@@ -52,9 +52,15 @@ public class VerifySignatureResult
     public string? CertificateSubject => this.Certificate?.Subject;
 
     /// <summary>
-    /// For an enveloping signature, when valid: the <c>ds:Object</c> it signs.
-    /// Signed content must be read from this element only.
+    /// For an enveloping signature, when valid: a copy of the <c>ds:Object</c> it
+    /// signs, without whatever its transforms leave out. Signed content must be read
+    /// from this element only, not from the verified document.
     /// </summary>
+    /// <remarks>
+    /// <c>null</c> for other signatures, and when what the transforms leave is not
+    /// well-formed. It is the canonical form of the element, in a document of its
+    /// own, so comments are usually left out.
+    /// </remarks>
     [JsonIgnore]
     public XmlElement? SignedObject { get; init; }
 
@@ -75,7 +81,8 @@ public class VerifySignatureResult
     /// <summary>
     /// Why the signature is not valid, beyond a signature value or digest which
     /// does not match: a malformed signature (a missing element, invalid base64,
-    /// an unknown algorithm, and so on), an XPath transform which is not allowed,
+    /// an unknown algorithm, and so on), a document type declaration (DTD), an XPath
+    /// transform which is not allowed,
     /// or XAdES properties which do not match it. <c>null</c> otherwise.
     /// </summary>
     public string? Error { get; init; }

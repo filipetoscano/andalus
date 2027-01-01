@@ -1,32 +1,54 @@
-﻿using System.Security.Cryptography;
+﻿using Andalus.Cryptography.Xml.Algorithms;
+using System.Security.Cryptography;
 using System.Security.Cryptography.Xml;
 using System.Xml;
 
 namespace Andalus.Cryptography.Xml.Internals;
 
 /// <summary>
-/// The references of a signature which have an XPath transform. Their digests are
-/// checked here, with <see cref="PruningXPathTransform" />: <see cref="SignedXml" />
-/// would use its own XPath transform, which leaves text out.
+/// Checks the digests of references with transforms which <see cref="SignedXml" />
+/// does not accept: XPath, and Canonical XML 1.1.
 /// </summary>
 /// <remarks>
-/// The transforms cannot just be replaced before <see cref="SignedXml" /> checks
-/// the signature. That makes it write <c>ds:SignedInfo</c> again, which may differ
-/// from what was signed, such as in its whitespace.
+/// <para>
+/// <see cref="SignedXml.SafeCanonicalizationMethods" /> must not be changed to
+/// accept them: although a property of each instance, it is a single list for the
+/// whole process. Adding to it is not safe with several threads, and makes other
+/// code which uses <see cref="SignedXml" /> accept those transforms too.
+/// </para>
+/// <para>
+/// XPath is evaluated with <see cref="PruningXPathTransform" />, since .NET's own
+/// leaves text out. The transforms cannot just be replaced before <see cref="SignedXml" />
+/// checks the signature. That makes it write <c>ds:SignedInfo</c> again, which may
+/// differ from what was signed, such as in its whitespace.
+/// </para>
 /// </remarks>
-internal sealed class XPathReferences
+internal sealed class ReferenceChecker
 {
+    /// <summary>
+    /// Canonicalization algorithms which a signature may use.
+    /// </summary>
+    private static readonly string[] Canonicalizations =
+    [
+        SignedXml.XmlDsigC14NTransformUrl,
+        SignedXml.XmlDsigC14NWithCommentsTransformUrl,
+        SignedXml.XmlDsigExcC14NTransformUrl,
+        SignedXml.XmlDsigExcC14NWithCommentsTransformUrl,
+        XmlDsigC14N11Transform.AlgorithmUri,
+        XmlDsigC14N11WithCommentsTransform.AlgorithmUri,
+    ];
+
     private readonly AndalusSignedXml _signedXml;
     private readonly Reference[] _all;
-    private readonly Reference[] _xpath;
+    private readonly Reference[] _detached;
 
 
     /// <summary />
-    private XPathReferences( AndalusSignedXml signedXml )
+    private ReferenceChecker( AndalusSignedXml signedXml )
     {
         _signedXml = signedXml;
         _all = signedXml.SignedInfo!.References.Cast<Reference>().ToArray();
-        _xpath = _all.Where( HasXPath ).ToArray();
+        _detached = _all.Where( IsNotAcceptedByDotNet ).ToArray();
     }
 
 
@@ -85,6 +107,18 @@ internal sealed class XPathReferences
 
 
     /// <summary>
+    /// Whether the signature canonicalizes <c>ds:SignedInfo</c> with an algorithm
+    /// which it may use: see <see cref="SignedXml.SignatureFormatValidator" />.
+    /// </summary>
+    public static bool IsValidFormat( SignedXml signedXml )
+    {
+        // Truncated values are for HMAC only, and no HMAC signature is valid here
+        return signedXml.SignedInfo!.SignatureLength == null
+            && Canonicalizations.Contains( signedXml.SignedInfo.CanonicalizationMethod );
+    }
+
+
+    /// <summary>
     /// Takes these references out of the signature, so that checking it does not
     /// check their digests. Its value is still checked over the whole of
     /// <c>ds:SignedInfo</c>, these references included.
@@ -92,14 +126,14 @@ internal sealed class XPathReferences
     /// <remarks>
     /// The signature is not valid until <see cref="RestoreAndCheck" /> says so too.
     /// </remarks>
-    public static XPathReferences Detach( AndalusSignedXml signedXml )
+    public static ReferenceChecker Detach( AndalusSignedXml signedXml )
     {
-        var references = new XPathReferences( signedXml );
+        var checker = new ReferenceChecker( signedXml );
 
-        if ( references._xpath.Length > 0 )
-            references.SetReferences( references._all.Except( references._xpath ) );
+        if ( checker._detached.Length > 0 )
+            checker.SetReferences( checker._all.Except( checker._detached ) );
 
-        return references;
+        return checker;
     }
 
 
@@ -107,28 +141,29 @@ internal sealed class XPathReferences
     /// Puts the references back, and checks their digests.
     /// </summary>
     /// <param name="document">Document which the references resolve against.</param>
+    /// <param name="signatureElement">Signature, which references can also resolve within.</param>
     /// <param name="isValid">Whether the rest of the signature is valid: if not, nothing is checked.</param>
-    public bool RestoreAndCheck( XmlDocument document, bool isValid )
+    public bool RestoreAndCheck( XmlDocument document, XmlElement signatureElement, bool isValid )
     {
-        if ( _xpath.Length == 0 )
+        if ( _detached.Length == 0 )
             return isValid;
 
         SetReferences( _all );
 
-        if ( isValid == false || _xpath.All( HasSafeTransforms ) == false )
+        if ( isValid == false || _detached.All( HasSafeTransforms ) == false )
             return false;
 
-        var expected = _xpath.Select( x => x.DigestValue ).ToArray();
+        var expected = _detached.Select( x => x.DigestValue ).ToArray();
 
 
         /*
          * SignedXml computes digests only as part of a signature: the key does
          * not matter, and the signature itself is not used.
          */
-        var calculator = new AndalusSignedXml( document );
+        var calculator = new AndalusSignedXml( document ) { SignatureElement = signatureElement };
         calculator.Signature.ObjectList = _signedXml.Signature.ObjectList;
 
-        foreach ( var reference in _xpath )
+        foreach ( var reference in _detached )
         {
             reference.TransformChain = Replace( reference.TransformChain );
             calculator.AddReference( reference );
@@ -137,9 +172,9 @@ internal sealed class XPathReferences
         using var key = new HMACSHA256( [ 0 ] );
         calculator.ComputeSignature( key );
 
-        for ( var i = 0; i < _xpath.Length; i++ )
+        for ( var i = 0; i < _detached.Length; i++ )
         {
-            if ( expected[ i ] is not { Length: > 0 } digest || digest.AsSpan().SequenceEqual( _xpath[ i ].DigestValue ) == false )
+            if ( expected[ i ] is not { Length: > 0 } digest || digest.AsSpan().SequenceEqual( _detached[ i ].DigestValue ) == false )
                 return false;
         }
 
@@ -159,21 +194,24 @@ internal sealed class XPathReferences
 
 
     /// <summary />
-    private static bool HasXPath( Reference reference )
+    private static bool IsNotAcceptedByDotNet( Reference reference )
     {
-        return Transforms( reference.TransformChain ).Any( x => x is XmlDsigXPathTransform );
+        return Transforms( reference.TransformChain ).Any( x => x.Algorithm
+            is SignedXml.XmlDsigXPathTransformUrl
+            or XmlDsigC14N11Transform.AlgorithmUri
+            or XmlDsigC14N11WithCommentsTransform.AlgorithmUri );
     }
 
 
     /// <summary>
     /// The check which <see cref="SignedXml" /> does on the transforms of the
-    /// references which it checks.
+    /// references which it checks: others, such as XSLT, are not safe.
     /// </summary>
-    private bool HasSafeTransforms( Reference reference )
+    private static bool HasSafeTransforms( Reference reference )
     {
         return Transforms( reference.TransformChain ).All( x =>
-            x.Algorithm is SignedXml.XmlDsigEnvelopedSignatureTransformUrl or SignedXml.XmlDsigBase64TransformUrl
-            || _signedXml.SafeCanonicalizationMethods.Contains( x.Algorithm! ) );
+            x.Algorithm is SignedXml.XmlDsigEnvelopedSignatureTransformUrl or SignedXml.XmlDsigBase64TransformUrl or SignedXml.XmlDsigXPathTransformUrl
+            || Canonicalizations.Contains( x.Algorithm ) );
     }
 
 

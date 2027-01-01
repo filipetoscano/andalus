@@ -19,6 +19,14 @@ internal class AndalusSignedXml : SignedXml
     internal AndalusSignedXml( XmlDocument document ) : base( document ) { }
 
 
+    /// <summary>
+    /// Signature which ids are also searched for in, after everything else:
+    /// <see cref="SignedXml" /> does so by itself only when it checks a signature
+    /// which it loaded.
+    /// </summary>
+    internal XmlElement? SignatureElement { get; init; }
+
+
     /// <inheritdoc />
     public override XmlElement? GetIdElement( XmlDocument? document, string idValue )
     {
@@ -41,7 +49,7 @@ internal class AndalusSignedXml : SignedXml
             }
         }
 
-        return null;
+        return this.SignatureElement != null ? FindById( this.SignatureElement, idValue ) : null;
     }
 
 

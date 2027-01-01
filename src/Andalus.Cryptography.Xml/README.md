@@ -48,8 +48,11 @@ Verifying
   add it to a document without breaking the signature. Signatures which it made
   over a document that already had such text are not valid here.
 * **Enveloping content**: read it from `VerifySignatureResult.SignedObject`
-  only. Other elements of the document, including other `ds:Object` elements,
-  are not signed.
+  only, not from the document you verified. Other elements of it, including
+  other `ds:Object` elements, are not signed. `SignedObject` is a copy of what
+  was signed, in a document of its own.
+* **DTDs are not allowed**: a document with a `<!DOCTYPE>` is not valid. It could
+  give elements default attributes which nobody signed.
 * **XAdES**: the signed `xades:SigningCertificate` (TS 101 903) or
   `xades:SigningCertificateV2` (EN 319 132-1) must identify the certificate
   which verified the signature, by its digest; when they do not,
