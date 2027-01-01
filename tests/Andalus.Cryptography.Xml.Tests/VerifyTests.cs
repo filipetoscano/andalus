@@ -559,6 +559,143 @@ public class VerifyTests
 
 
     /// <summary>
+    /// Elements added inside the signature leave it valid, since a signature
+    /// does not sign itself: they must not be in the signed document.
+    /// </summary>
+    [Theory]
+    [InlineData( SignatureProfile.XmlDigSig, "ds:Object" )]
+    [InlineData( SignatureProfile.XmlDigSig, "ds:KeyInfo" )]
+    [InlineData( SignatureProfile.XmlDigSig, "ds:KeyInfo/ds:X509Data" )]
+    [InlineData( SignatureProfile.XadesTs101_903, "ds:Object" )]
+    [InlineData( SignatureProfile.XadesEn319_132, "ds:KeyInfo" )]
+    public async Task ContentAddedToSignatureIsNotInSignedDocument( SignatureProfile profile, string parent )
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = await SignEnvelopedAsync( b, new FirstChildPlacement(), profile );
+        var signature = signed.SelectSingleNode( "//ds:Signature", Ns )!;
+
+        var target = parent == "ds:Object"
+            ? signature.AppendChild( signed.CreateElement( "ds", "Object", XmlNs.DigSig ) )!
+            : signature.SelectSingleNode( parent, Ns )!;
+
+        var fake = signed.CreateElement( "data" );
+        fake.InnerText = "fake";
+        target.AppendChild( fake );
+
+        // What a caller which reads the verified document would find
+        Assert.Equal( "fake", signed.SelectSingleNode( "//data" )!.InnerText );
+
+        foreach ( var certificate in new[] { b.Certificate, null } )
+        {
+            var result = Assert.Single( XmlDigSig.Verify( signed, certificate ).Signatures );
+
+            Assert.True( result.IsValid, result.Error );
+            Assert.Equal( "<root><data>value</data></root>", result.SignedDocument!.OuterXml );
+        }
+    }
+
+
+    /// <summary>
+    /// Verifying neither changes the document, nor ties the signed one to it.
+    /// </summary>
+    [Fact]
+    public async Task SignedDocumentIsACopy()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var signed = await SignEnvelopedAsync( b );
+        var before = signed.OuterXml;
+
+        var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+        Assert.Equal( before, signed.OuterXml );
+
+        signed.SelectSingleNode( "/root/data" )!.InnerText = "changed";
+        Assert.Equal( "value", result.SignedDocument!.SelectSingleNode( "/root/data" )!.InnerText );
+    }
+
+
+    /// <summary />
+    [Fact]
+    public async Task OnlyValidEnvelopedSignaturesHaveSignedDocument()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var tampered = await SignEnvelopedAsync( b );
+        tampered.SelectSingleNode( "/root/data" )!.InnerText = "tampered";
+
+        var result = Assert.Single( XmlDigSig.Verify( tampered, b.Certificate ).Signatures );
+        Assert.False( result.IsValid );
+        Assert.Null( result.SignedDocument );
+
+        // Digest matches, but the signature is someone else's
+        var other = Assert.Single( XmlDigSig.Verify( await SignEnvelopedAsync( b ), _f.Get( KeyType.EcdsaP384 ).Certificate ).Signatures );
+        Assert.False( other.IsValid );
+        Assert.Null( other.SignedDocument );
+
+        var enveloping = Assert.Single( XmlDigSig.VerifyEnveloping( await SignEnvelopingAsync( b, "<order />" ), b.Certificate ).Signatures );
+        Assert.True( enveloping.IsValid );
+        Assert.Null( enveloping.SignedDocument );
+    }
+
+
+    /// <summary>
+    /// Signatures made by .NET itself, whose last transform does not return the
+    /// bytes to hash: it is canonicalized implicitly.
+    /// </summary>
+    [Theory]
+    [InlineData( "", false )]
+    [InlineData( "", true )]
+    [InlineData( "#xpointer(/)", false )]
+    public void ImplicitCanonicalizationHasSignedDocument( string uri, bool xpath )
+    {
+        using var rsa = RSA.Create( 2048 );
+        var doc = Load( "<root xmlns:p='urn:p'>\n  <!-- comment --><p:data b='2' a='1'>value</p:data>\n</root>" );
+
+        var signedXml = new SignedXml( doc ) { SigningKey = rsa };
+        signedXml.SignedInfo!.CanonicalizationMethod = SignedXml.XmlDsigExcC14NTransformUrl;
+        signedXml.KeyInfo.AddClause( new RSAKeyValue( rsa ) );
+
+        var reference = new Reference( uri );
+        reference.AddTransform( new XmlDsigEnvelopedSignatureTransform() );
+
+        if ( xpath == true )
+            reference.AddTransform( new XPathExclusion() { XPath = "not( self::text()[ . = 'none' ] )" }.ToTransform() );
+
+        signedXml.AddReference( reference );
+        signedXml.ComputeSignature();
+        doc.DocumentElement!.AppendChild( doc.ImportNode( signedXml.GetXml(), true ) );
+
+        var result = Assert.Single( XmlDigSig.Verify( doc ).Signatures );
+
+        Assert.True( result.IsValid, result.Error );
+        Assert.Equal( "value", result.SignedDocument!.DocumentElement!.InnerText.Trim() );
+        Assert.Empty( result.SignedDocument.GetElementsByTagName( "Signature", XmlNs.DigSig ) );
+    }
+
+
+    /// <summary>
+    /// A signer's XPath can leave something which is not a document: the
+    /// signature is still valid, but there is no document to read.
+    /// </summary>
+    [Fact]
+    public async Task SignedContentWhichIsNotADocumentIsNull()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Certificate = b.Certificate,
+            AddKeyInfo = KeyInfoPart.Certificate,
+            ReferenceTransforms = [ new XPathExclusion() { XPath = "self::text()" }.ToTransform() ],
+        }, cancellationToken: TestContext.Current.CancellationToken );
+
+        var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+
+        Assert.True( result.IsValid, result.Error );
+        Assert.Null( result.SignedDocument );
+    }
+
+
+    /// <summary>
     /// Makes a signature malformed, the way untrusted input could be.
     /// </summary>
     private static void Break( XmlDocument signed, string malformation )
@@ -613,10 +750,12 @@ public class VerifyTests
 
 
     /// <summary />
-    private async Task<XmlDocument> SignEnvelopedAsync( Fixture.Bundle b )
+    private async Task<XmlDocument> SignEnvelopedAsync( Fixture.Bundle b, IEnvelopedSignaturePlacement? placement = null, SignatureProfile profile = SignatureProfile.XmlDigSig )
     {
         return await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( "<root><data>value</data></root>" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
         {
+            Profile = profile,
+            EnvelopedSignaturePlacement = placement ?? new LastChildPlacement(),
             Certificate = b.Certificate,
             AddKeyInfo = KeyInfoPart.Certificate,
         }, cancellationToken: TestContext.Current.CancellationToken );

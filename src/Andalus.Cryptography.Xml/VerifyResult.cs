@@ -59,6 +59,20 @@ public class VerifySignatureResult
     public XmlElement? SignedObject { get; init; }
 
     /// <summary>
+    /// For an enveloped signature, when valid: a copy of the content it signs,
+    /// without the signature itself and whatever else its transforms leave out.
+    /// Signed content must be read from this document, not from the verified one.
+    /// </summary>
+    /// <remarks>
+    /// <c>null</c> for other signatures, and when what the transforms leave is not
+    /// a well-formed document. Each signature has its own, since each one may
+    /// leave out different content. It is the canonical form of the document, so
+    /// comments are usually left out.
+    /// </remarks>
+    [JsonIgnore]
+    public XmlDocument? SignedDocument { get; init; }
+
+    /// <summary>
     /// Why the signature is not valid, beyond a signature value or digest which
     /// does not match: a malformed signature (a missing element, invalid base64,
     /// an unknown algorithm, and so on), or XAdES properties which do not match

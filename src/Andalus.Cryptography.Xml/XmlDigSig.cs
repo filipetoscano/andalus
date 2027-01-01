@@ -48,6 +48,12 @@ public class XmlDigSig
     /// signature copied into the document, is not valid: use
     /// <see cref="VerifyEnveloping" /> for enveloping signatures.
     /// </para>
+    /// <para>
+    /// Read the signed content from <see cref="VerifySignatureResult.SignedDocument" />,
+    /// not from <paramref name="document" />: anyone can add elements inside a
+    /// <c>ds:Signature</c>, such as in <c>ds:Object</c> or <c>ds:KeyInfo</c>, and
+    /// the signature stays valid.
+    /// </para>
     /// </remarks>
     public static VerifyResult Verify( XmlDocument document, X509Certificate2? certificate = null )
     {
@@ -240,6 +246,20 @@ public class XmlDigSig
 
 
         /*
+         * Keeps what the signature signs, for the caller to read: the document
+         * also has content which it does not sign, such as its own ds:Object and
+         * ds:KeyInfo elements.
+         */
+        CaptureTransform? capture = null;
+
+        if ( enveloping == false && FindDocumentReference( signedXml ) is { } documentReference )
+        {
+            capture = new CaptureTransform();
+            documentReference.TransformChain.Add( capture );
+        }
+
+
+        /*
          * When the caller supplies a trusted certificate, the signature must
          * verify against it: any certificate embedded in the document is
          * attacker-controlled and must not be used instead.
@@ -276,7 +296,7 @@ public class XmlDigSig
             }
             else
             {
-                isValid = SignsWholeDocument( signedXml );
+                isValid = FindDocumentReference( signedXml ) != null;
             }
         }
 
@@ -300,24 +320,25 @@ public class XmlDigSig
             SignatureElement = signatureElement,
             Certificate = isValid == true ? signer : null,
             SignedObject = isValid == true ? signedObject : null,
+            SignedDocument = isValid == true ? capture?.ToDocument() : null,
             Error = error,
         };
     }
 
 
     /// <summary>
-    /// Whether a reference signs the whole document: <c>URI=""</c>, or its
-    /// equivalent <c>URI="#xpointer(/)"</c>.
+    /// The reference which signs the whole document, if any: <c>URI=""</c>, or
+    /// its equivalent <c>URI="#xpointer(/)"</c>.
     /// </summary>
-    private static bool SignsWholeDocument( SignedXml signedXml )
+    private static Reference? FindDocumentReference( SignedXml signedXml )
     {
         foreach ( Reference reference in signedXml.SignedInfo!.References )
         {
             if ( reference.Uri == "" || reference.Uri == "#xpointer(/)" )
-                return true;
+                return reference;
         }
 
-        return false;
+        return null;
     }
 
 

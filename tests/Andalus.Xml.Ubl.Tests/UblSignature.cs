@@ -119,6 +119,45 @@ public class UblSignature
     }
 
 
+    /// <summary>
+    /// Each signature leaves out the extensions and <c>cac:Signature</c> of other
+    /// signatures, so anyone can add one: it must not be in the signed document.
+    /// </summary>
+    [Fact]
+    public async Task ContentAddedAsOtherSignatureIsNotInSignedDocument()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+
+        var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, _f.Load( "MicroDocument.xml" ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new XmlDigSigOptions()
+        {
+            Profile = SignatureProfile.XadesTs101_903,
+            EnvelopedSignaturePlacement = new UblExtensionPlacement( "Issuer", "9123456" ),
+            Certificate = b.Certificate,
+            AddKeyInfo = KeyInfoPart.Certificate,
+        }, cancellationToken: TestContext.Current.CancellationToken );
+
+        var extension = signed.CreateElement( "UBLExtension", UblNs.ExtensionUrn );
+        extension.InnerXml = $"<r:ReferencedSignatureID xmlns:r='{UblNs.SignatureBasicUrn}'>other</r:ReferencedSignatureID><fake />";
+        signed.GetElementsByTagName( "UBLExtensions", UblNs.ExtensionUrn )[ 0 ]!.AppendChild( extension );
+
+        var signature = signed.CreateElement( "Signature", UblNs.AggregateUrn );
+        signature.InnerXml = $"<b:ID xmlns:b='{UblNs.BasicUrn}'>other</b:ID><fake />";
+        signed.DocumentElement!.AppendChild( signature );
+
+        var result = Assert.Single( XmlDigSig.Verify( signed, b.Certificate ).Signatures );
+
+        Assert.True( result.IsValid, result.Error );
+        Assert.Equal( 2, signed.SelectNodes( "//*[ local-name() = 'fake' ]" )!.Count );
+
+        var content = result.SignedDocument!;
+        Assert.Equal( signed.DocumentElement.LocalName, content.DocumentElement!.LocalName );
+        Assert.Empty( content.SelectNodes( "//*[ local-name() = 'fake' ]" )! );
+
+        // The signature's own cac:Signature is signed
+        Assert.Single( content.GetElementsByTagName( "Signature", UblNs.AggregateUrn ) );
+    }
+
+
     /// <summary />
     [Theory]
     [InlineData( KeyType.EcdsaSecp256k1, KeyType.EcdsaP256, KeyType.EcdsaP384 )]

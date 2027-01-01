@@ -165,5 +165,15 @@ public class EnvelopedTests
         var result = XmlDigSig.Verify( second );
 
         Assert.True( result.IsValid );
+
+        // Neither signature signs the other
+        Assert.Equal( 2, result.Signatures.Count );
+
+        foreach ( var signature in result.Signatures )
+        {
+            var content = signature.SignedDocument!;
+            Assert.NotNull( content.SelectSingleNode( "/root/bites/dust" ) );
+            Assert.Empty( content.GetElementsByTagName( "Signature", XmlNs.DigSig ) );
+        }
     }
 }

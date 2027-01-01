@@ -27,6 +27,11 @@ Verifying
   chose: a valid result then proves the document was not changed, not who
   signed it. `VerifySignatureResult.Certificate` says which certificate verified
   the signature, to check against a trusted one.
+* **Enveloped content**: read it from `VerifySignatureResult.SignedDocument`,
+  not from the document you verified. Anyone can add elements inside a
+  `ds:Signature` (in `ds:Object` or `ds:KeyInfo`) and it stays valid, so a query
+  such as `//total` could find content which nobody signed. `VerifyAll` only
+  returns whether the signatures are valid: use `Verify` to read the content.
 * **Enveloping content**: read it from `VerifySignatureResult.SignedObject`
   only. Other elements of the document, including other `ds:Object` elements,
   are not signed.
