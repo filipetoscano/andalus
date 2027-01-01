@@ -4,6 +4,17 @@
 public sealed class Pkcs11CryptoProviderOptions
 {
     /// <summary>
+    /// Default for <see cref="MaxSessions" />.
+    /// </summary>
+    public const int DefaultMaxSessions = 16;
+
+    /// <summary>
+    /// Default for <see cref="SessionIdleTimeout" />.
+    /// </summary>
+    public static readonly TimeSpan DefaultSessionIdleTimeout = TimeSpan.FromMinutes( 5 );
+
+
+    /// <summary>
     /// Path to the vendor's native PKCS#11 shared library.
     /// Examples:
     ///   Linux (Luna):     /usr/safenet/lunaclient/lib/libCryptoki2_64.so
@@ -36,4 +47,22 @@ public sealed class Pkcs11CryptoProviderOptions
     /// For tokens which do not support read-only sessions, such as Thales CADP.
     /// </remarks>
     public bool ReadWriteSessions { get; init; }
+
+    /// <summary>
+    /// Most sessions in use at a time by sign, verify and get public key: when all
+    /// are, operations wait for one. Sessions are kept open between operations, and
+    /// reused. Creating or removing a key uses one more, for as long as it takes.
+    /// </summary>
+    /// <remarks>
+    /// Must not be larger than what the token allows. Zero opens a session for each
+    /// operation, and has no limit: it is for tokens on which reuse does not work.
+    /// </remarks>
+    public int MaxSessions { get; init; } = DefaultMaxSessions;
+
+    /// <summary>
+    /// How long a session is kept open, and so logged in to the token, without being
+    /// used: 5 minutes by default. <see cref="Timeout.InfiniteTimeSpan" /> keeps them
+    /// until the provider is disposed.
+    /// </summary>
+    public TimeSpan SessionIdleTimeout { get; init; } = DefaultSessionIdleTimeout;
 }

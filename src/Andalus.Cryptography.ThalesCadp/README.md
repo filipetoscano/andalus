@@ -58,8 +58,9 @@ Behaviour
   reference documents no EC mechanisms.
 * **No import**: `ImportKeyPairAsync` throws `NotSupportedException`.
 * **Removing** a key deletes it from CipherTrust Manager.
-* **Sessions** are read/write, as CADP has no read-only sessions; each operation
-  logs in on its own session.
+* **Sessions** are read/write, as CADP has no read-only sessions. They are kept open
+  and reused: see `MaxSessions` and `SessionIdleTimeout`. Providers in the same
+  process cannot be logged in to a slot as different users at the same time.
 
 
 Tests

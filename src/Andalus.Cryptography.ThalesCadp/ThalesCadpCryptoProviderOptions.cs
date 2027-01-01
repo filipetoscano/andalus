@@ -1,4 +1,6 @@
-﻿namespace Andalus.Cryptography.ThalesCadp;
+﻿using Andalus.Cryptography.Pkcs11;
+
+namespace Andalus.Cryptography.ThalesCadp;
 
 /// <summary />
 public sealed class ThalesCadpCryptoProviderOptions
@@ -51,4 +53,22 @@ public sealed class ThalesCadpCryptoProviderOptions
     /// properties file). Leave <c>null</c> in CipherTrust mode, the default.
     /// </summary>
     public string? ConnectorPin { get; init; }
+
+    /// <summary>
+    /// Most sessions in use at a time by sign, verify and get public key: when all
+    /// are, operations wait for one. Sessions are kept open between operations, and
+    /// reused. Creating or removing a key uses one more, for as long as it takes.
+    /// </summary>
+    /// <remarks>
+    /// Must not be larger than what the token allows. Zero opens a session for each
+    /// operation, and has no limit: it is for tokens on which reuse does not work.
+    /// </remarks>
+    public int MaxSessions { get; init; } = Pkcs11CryptoProviderOptions.DefaultMaxSessions;
+
+    /// <summary>
+    /// How long a session is kept open, and so logged in to the token, without being
+    /// used: 5 minutes by default. <see cref="Timeout.InfiniteTimeSpan" /> keeps them
+    /// until the provider is disposed.
+    /// </summary>
+    public TimeSpan SessionIdleTimeout { get; init; } = Pkcs11CryptoProviderOptions.DefaultSessionIdleTimeout;
 }

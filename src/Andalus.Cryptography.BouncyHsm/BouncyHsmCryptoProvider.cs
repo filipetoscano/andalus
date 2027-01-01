@@ -41,6 +41,8 @@ public class BouncyHsmCryptoProvider : Pkcs11CryptoProvider
             LibraryPath = ResolvePkcs11LibraryPath(),
             SlotId = options.SlotId,
             UserPin = options.UserPin,
+            MaxSessions = options.MaxSessions,
+            SessionIdleTimeout = options.SessionIdleTimeout,
         };
     }
 

@@ -134,6 +134,8 @@ public class ThalesCadpCryptoProvider : Pkcs11CryptoProvider
             LibraryPath = libraryPath,
             SlotId = options.SlotId,
             UserPin = userPin,
+            MaxSessions = options.MaxSessions,
+            SessionIdleTimeout = options.SessionIdleTimeout,
 
             // CADP cannot search by, nor set, CKA_ID; and has no read-only sessions
             KeyIdentifier = Pkcs11KeyIdentifier.Label,

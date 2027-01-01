@@ -9,16 +9,17 @@ namespace Andalus.Cryptography.Pkcs11;
 /// <summary />
 /// <remarks>
 /// <para>
-/// Each operation runs in its own session, so a provider can be used from several
-/// threads at once. The native library is loaded once per process and shared by
-/// all providers which use it; it is finalized when the last one is disposed.
+/// A provider can be used from several threads at once: each operation has a
+/// session to itself, which others reuse once it ends. The native library is
+/// loaded once per process and shared by all providers which use it; it is
+/// finalized when the last one is disposed, and its operations have ended.
 /// </para>
 /// <para>
 /// PKCS#11 keeps the login state per application, not per session: while any
 /// session of the process is logged in to the token, every session is. A
-/// provider therefore treats <c>CKR_USER_ALREADY_LOGGED_IN</c> as success, which
-/// also means that a provider configured with a wrong PIN can operate while
-/// another provider in the same process is logged in to the same token.
+/// provider therefore treats <c>CKR_USER_ALREADY_LOGGED_IN</c> as success, unless
+/// another provider logged in with a different PIN. If other code in the process
+/// did, the token does not say whether the PIN is right.
 /// </para>
 /// </remarks>
 public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
@@ -34,23 +35,32 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
     private readonly Pkcs11CryptoProviderOptions _options;
     private readonly string _libraryPath;
-    private readonly IPkcs11Library _pkcs11;
+    private readonly SharedPkcs11Library _library;
     private readonly ISlot _slot;
-    private readonly SessionType _readSessionType;
-    private int _disposed;
+
+    /// <summary>
+    /// Sessions for the operations which only read from the token.
+    /// </summary>
+    private readonly SessionPool<ISession> _sessions;
 
 
     /// <summary />
     public Pkcs11CryptoProvider( Pkcs11CryptoProviderOptions options )
     {
+        ArgumentOutOfRangeException.ThrowIfNegative( options.MaxSessions );
+
+        if ( options.SessionIdleTimeout != Timeout.InfiniteTimeSpan
+            && ( options.SessionIdleTimeout <= TimeSpan.Zero || options.SessionIdleTimeout.TotalMilliseconds > int.MaxValue ) )
+            throw new ArgumentOutOfRangeException( nameof( options ), options.SessionIdleTimeout, "SessionIdleTimeout must be positive, and at most 24 days; or infinite." );
+
         _options = options;
-        _readSessionType = options.ReadWriteSessions == true ? SessionType.ReadWrite : SessionType.ReadOnly;
+        var readSessionType = options.ReadWriteSessions == true ? SessionType.ReadWrite : SessionType.ReadOnly;
         _libraryPath = Path.GetFullPath( options.LibraryPath );
-        _pkcs11 = AcquireLibrary( _libraryPath );
+        _library = AcquireLibrary( _libraryPath );
 
         try
         {
-            _slot = _pkcs11
+            _slot = _library.Library
                 .GetSlotList( SlotsType.WithTokenPresent )
                 .FirstOrDefault( s => s.GetSlotInfo().SlotId == (ulong) options.SlotId )
                 ?? throw new CryptographicException( $"Slot {options.SlotId} not found." );
@@ -61,6 +71,13 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             ReleaseLibrary( _libraryPath );
             throw;
         }
+
+        _sessions = new SessionPool<ISession>(
+            () => OpenUserSession( readSessionType ),
+            IsSessionLost,
+            () => ReleaseLibrary( _libraryPath ),
+            options.MaxSessions,
+            options.SessionIdleTimeout );
     }
 
 
@@ -69,7 +86,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         KeyCreationOptions options,
         CancellationToken cancellationToken = default )
     {
-        Enter( cancellationToken );
+        cancellationToken.ThrowIfCancellationRequested();
 
         // The hash is wrapped in a DigestInfo on each signature: only check that it is supported
         _ = options.ResolveHashAlgorithm();
@@ -79,29 +96,30 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         if ( byLabel == true )
             _ = ParseLabel( options.KeyName );
 
-        using var session = OpenUserSession( SessionType.ReadWrite );
-
-        // The label is the key id: a second key with the same label would make it ambiguous
-        if ( byLabel == true
-            && ( FindKeys( session, CKO.CKO_PRIVATE_KEY, options.KeyName ).Count > 0
-              || FindKeys( session, CKO.CKO_PUBLIC_KEY, options.KeyName ).Count > 0 ) )
-            throw new CryptographicException( $"A key labelled '{options.KeyName}' already exists: key names must be unique." );
-
-        var ckaId = byLabel == true ? null : Guid.NewGuid().ToByteArray();
-
-        var (publicHandle, privateHandle) = options.KeyType.Family() == KeyFamily.Ecdsa
-            ? GenerateEcKeyPair( session, options, ckaId )
-            : GenerateRsaKeyPair( session, options, ckaId );
-
-        var keyId = byLabel == true
-            ? options.KeyName
-            : ReadCkaId( session, privateHandle );
-
-        return Task.FromResult( new KeyReference
+        return Task.FromResult( _sessions.RunInNew( OpenWriteSession, session =>
         {
-            KeyId = keyId,
-            KeyType = options.KeyType,
-        } );
+            // The label is the key id: a second key with the same label would make it ambiguous
+            if ( byLabel == true
+                && ( FindKeys( session, CKO.CKO_PRIVATE_KEY, options.KeyName ).Count > 0
+                  || FindKeys( session, CKO.CKO_PUBLIC_KEY, options.KeyName ).Count > 0 ) )
+                throw new CryptographicException( $"A key labelled '{options.KeyName}' already exists: key names must be unique." );
+
+            var ckaId = byLabel == true ? null : Guid.NewGuid().ToByteArray();
+
+            var (publicHandle, privateHandle) = options.KeyType.Family() == KeyFamily.Ecdsa
+                ? GenerateEcKeyPair( session, options, ckaId )
+                : GenerateRsaKeyPair( session, options, ckaId );
+
+            var keyId = byLabel == true
+                ? options.KeyName
+                : ReadCkaId( session, privateHandle );
+
+            return new KeyReference
+            {
+                KeyId = keyId,
+                KeyType = options.KeyType,
+            };
+        } ) );
     }
 
 
@@ -110,10 +128,13 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         KeyReference key,
         CancellationToken cancellationToken = default )
     {
-        Enter( cancellationToken );
+        return _sessions.RunAsync( session => ReadPublicKey( session, key ), cancellationToken );
+    }
 
-        using var session = OpenUserSession( _readSessionType );
 
+    /// <summary />
+    private byte[] ReadPublicKey( ISession session, KeyReference key )
+    {
         var handle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
 
         // Try CKA_PUBLIC_KEY_INFO first (PKCS#11 v2.40+)
@@ -125,7 +146,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             var value = attrs[ 0 ].GetValueAsByteArray();
 
             if ( value is { Length: > 0 } )
-                return Task.FromResult( value );
+                return value;
         }
         catch ( Pkcs11Exception )
         {
@@ -146,7 +167,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             spki = BuildRsaSubjectPublicKeyInfo( attrs[ 0 ].GetValueAsByteArray(), attrs[ 1 ].GetValueAsByteArray() );
         }
 
-        return Task.FromResult( spki );
+        return spki;
     }
 
 
@@ -165,78 +186,75 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         KeyReference key,
         CancellationToken cancellationToken = default )
     {
-        Enter( cancellationToken );
+        cancellationToken.ThrowIfCancellationRequested();
 
-        using var session = OpenUserSession( SessionType.ReadWrite );
-
-        // Find both halves before destroying either, and remove whichever exist:
-        // a key whose public half is already gone must still be removable
-        var handles = FindKeys( session, CKO.CKO_PRIVATE_KEY, key.KeyId )
-            .Concat( FindKeys( session, CKO.CKO_PUBLIC_KEY, key.KeyId ) )
-            .ToList();
-
-        if ( handles.Count == 0 )
-            throw new CryptographicException( $"No key {Describe( key.KeyId )} found." );
-
-        for ( var i = 0; i < handles.Count; i++ )
+        return Task.FromResult( _sessions.RunInNew( OpenWriteSession, session =>
         {
-            try
-            {
-                session.DestroyObject( handles[ i ] );
-            }
-            catch ( Pkcs11Exception ex ) when ( i > 0 && ex.RV is CKR.CKR_OBJECT_HANDLE_INVALID or CKR.CKR_KEY_HANDLE_INVALID )
-            {
-                // Some tokens (Thales CADP) delete the whole key pair when either half is destroyed
-            }
-        }
+            // Find both halves before destroying either, and remove whichever exist:
+            // a key whose public half is already gone must still be removable
+            var handles = FindKeys( session, CKO.CKO_PRIVATE_KEY, key.KeyId )
+                .Concat( FindKeys( session, CKO.CKO_PUBLIC_KEY, key.KeyId ) )
+                .ToList();
 
-        return Task.FromResult( new RemoveResult
-        {
-            CompleteAsync = Task.CompletedTask,
-        } );
+            if ( handles.Count == 0 )
+                throw new CryptographicException( $"No key {Describe( key.KeyId )} found." );
+
+            for ( var i = 0; i < handles.Count; i++ )
+            {
+                try
+                {
+                    session.DestroyObject( handles[ i ] );
+                }
+                catch ( Pkcs11Exception ex ) when ( i > 0 && ex.RV is CKR.CKR_OBJECT_HANDLE_INVALID or CKR.CKR_KEY_HANDLE_INVALID )
+                {
+                    // Some tokens (Thales CADP) delete the whole key pair when either half is destroyed
+                }
+            }
+
+            return new RemoveResult
+            {
+                CompleteAsync = Task.CompletedTask,
+            };
+        } ) );
     }
 
 
     /// <inheritdoc />
-    public virtual Task<SignResult> SignHashAsync(
+    public virtual async Task<SignResult> SignHashAsync(
         KeyReference key,
         ReadOnlyMemory<byte> hash,
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default )
     {
-        Enter( cancellationToken );
+        var raw = await _sessions.RunAsync( session =>
+        {
+            var handle = FindKey( session, CKO.CKO_PRIVATE_KEY, key.KeyId );
 
-        using var session = OpenUserSession( _readSessionType );
-
-        var handle = FindKey( session, CKO.CKO_PRIVATE_KEY, key.KeyId );
-        var ckm = MapSignMechanism( key.KeyType );
-
-        using var mechanism = _factories.MechanismFactory.Create( ckm );
-        var raw = session.Sign( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ) );
+            using var mechanism = _factories.MechanismFactory.Create( MapSignMechanism( key.KeyType ) );
+            return session.Sign( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ) );
+        }, cancellationToken ).ConfigureAwait( false );
 
         // CKM_ECDSA returns IEEE P1363; normalize to DER
         byte[] signature = key.KeyType.Family() == KeyFamily.Ecdsa
             ? SignatureFormat.ConvertIeeeP1363ToDer( raw, key.KeyType.CurveOrder() )
             : raw;
 
-        return Task.FromResult( new SignResult
+        return new SignResult
         {
             KeyVersion = key.KeyId,
             Signature = signature,
-        } );
+        };
     }
 
 
     /// <inheritdoc />
-    public virtual Task<bool> VerifyHashAsync(
+    public virtual async Task<bool> VerifyHashAsync(
         KeyReference key,
         ReadOnlyMemory<byte> hash,
         ReadOnlyMemory<byte> signature,
         HashAlgorithmName hashAlgorithm,
         CancellationToken cancellationToken = default )
     {
-        Enter( cancellationToken );
-
         // CKM_ECDSA expects IEEE P1363; input is DER. A signature which is not
         // valid DER is simply not a valid signature.
         byte[] signBytes;
@@ -249,24 +267,24 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
         }
         catch ( ArgumentException )
         {
-            return Task.FromResult( false );
+            return false;
         }
-
-        using var session = OpenUserSession( _readSessionType );
-
-        var handle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
-        var ckm = MapSignMechanism( key.KeyType );
-
-        using var mechanism = _factories.MechanismFactory.Create( ckm );
 
         try
         {
-            session.Verify( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ), signBytes, out bool isValid );
-            return Task.FromResult( isValid );
+            return await _sessions.RunAsync( session =>
+            {
+                var handle = FindKey( session, CKO.CKO_PUBLIC_KEY, key.KeyId );
+
+                using var mechanism = _factories.MechanismFactory.Create( MapSignMechanism( key.KeyType ) );
+                session.Verify( mechanism, handle, ToSignInput( key.KeyType, hash, hashAlgorithm ), signBytes, out bool isValid );
+
+                return isValid;
+            }, cancellationToken ).ConfigureAwait( false );
         }
         catch ( Pkcs11Exception ex ) when ( ex.RV == CKR.CKR_SIGNATURE_LEN_RANGE )
         {
-            return Task.FromResult( false );
+            return false;
         }
     }
 
@@ -277,23 +295,22 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
 
     /// <summary />
+    private ISession OpenWriteSession() => OpenUserSession( SessionType.ReadWrite );
+
+
+    /// <summary />
     private ISession OpenUserSession( SessionType type )
     {
         var session = _slot.OpenSession( type );
 
         try
         {
-            session.Login( CKU.CKU_USER, _options.UserPin );
-        }
-        catch ( Pkcs11Exception ex ) when ( ex.RV == CKR.CKR_USER_ALREADY_LOGGED_IN )
-        {
-            // Login state is per application: another session is logged in (see remarks)
+            _library.Login( session, _slot.SlotId, _options.UserPin );
         }
         catch
         {
-            // A session left open keeps the token's login state alive, and every
-            // later login on the slot then fails with CKR_USER_ALREADY_LOGGED_IN
-            session.Dispose();
+            // A session left open keeps the token's login state alive
+            SessionPool<ISession>.Close( session );
             throw;
         }
 
@@ -301,28 +318,45 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     }
 
 
-    /// <summary />
+    /// <summary>
+    /// Whether an operation failed since its session was closed or logged out, such
+    /// as when the HSM restarts, or the connection to it drops.
+    /// </summary>
+    internal static bool IsSessionLost( Exception exception )
+    {
+        return exception is LoggedOutException or Pkcs11Exception
+        {
+            RV: CKR.CKR_SESSION_HANDLE_INVALID
+                or CKR.CKR_SESSION_CLOSED
+                or CKR.CKR_USER_NOT_LOGGED_IN
+                or CKR.CKR_DEVICE_ERROR
+                or CKR.CKR_DEVICE_REMOVED
+                or CKR.CKR_TOKEN_NOT_PRESENT
+        };
+    }
+
+
+    /// <summary>
+    /// A key was not found, in a session which is not logged in: the token does not
+    /// show private keys to it.
+    /// </summary>
+    private sealed class LoggedOutException( string message ) : CryptographicException( message );
+
+
+    /// <summary>
+    /// Closes the sessions of this provider. Operations which are running end
+    /// normally, and the library is released after the last one.
+    /// </summary>
     public void Dispose()
     {
         // Idempotent: releasing twice would finalize the library under other providers
-        if ( Interlocked.Exchange( ref _disposed, 1 ) == 1 )
-            return;
-
-        ReleaseLibrary( _libraryPath );
+        _sessions.Dispose();
         GC.SuppressFinalize( this );
     }
 
 
     /// <summary />
-    private void Enter( CancellationToken cancellationToken )
-    {
-        ObjectDisposedException.ThrowIf( Volatile.Read( ref _disposed ) == 1, this );
-        cancellationToken.ThrowIfCancellationRequested();
-    }
-
-
-    /// <summary />
-    private static IPkcs11Library AcquireLibrary( string path )
+    private static SharedPkcs11Library AcquireLibrary( string path )
     {
         lock ( _librariesLock )
         {
@@ -333,7 +367,7 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
             }
 
             shared.AddRef();
-            return shared.Library;
+            return shared;
         }
     }
 
@@ -364,6 +398,16 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
 
     /// <summary />
     internal string LibraryPath => _libraryPath;
+
+
+    /// <summary />
+    internal ISlot Slot => _slot;
+
+
+    /// <summary>
+    /// Sessions kept open, and not in use.
+    /// </summary>
+    internal int IdleSessions => _sessions.IdleCount;
 
 
     /*
@@ -472,6 +516,9 @@ public class Pkcs11CryptoProvider : ICryptoProvider, IDisposable
     private IObjectHandle FindKey( ISession session, CKO objectClass, string keyId )
     {
         var handles = FindKeys( session, objectClass, keyId );
+
+        if ( handles.Count == 0 && session.GetSessionInfo().State is not ( CKS.CKS_RO_USER_FUNCTIONS or CKS.CKS_RW_USER_FUNCTIONS ) )
+            throw new LoggedOutException( $"{objectClass} {Describe( keyId )} not found." );
 
         return handles.Count switch
         {

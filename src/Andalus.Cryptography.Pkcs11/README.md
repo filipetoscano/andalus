@@ -25,10 +25,20 @@ Behaviour
   for tokens which cannot search by `CKA_ID`.
 * **Sessions**: operations which only read from the token use read-only sessions,
   unless `ReadWriteSessions` is set, for tokens which have none.
-* **Threads**: each operation opens its own session, so one provider can be used
-  from several threads, and several providers can use the same token.
+* **Threads**: one provider can be used from several threads, and several
+  providers can use the same token. Each operation has a session to itself.
+* **Session reuse**: sessions stay open and logged in between operations, up to
+  `MaxSessions` (16) for each provider; when all are in use, operations wait for
+  one. Those not used for `SessionIdleTimeout` (5 minutes) are closed. If the
+  token closed a session, or logged it out, the operation is done again in a new
+  one. Set `MaxSessions` to no more than what the token allows, or to zero to open
+  a session for each operation.
 * **Login**: PKCS#11 keeps the login state per process, not per session. While
-  any session of the process is logged in to a token, a provider treats
-  `CKR_USER_ALREADY_LOGGED_IN` as success, *even if its own PIN is wrong*.
+  any session of the process is logged in to a token, the token does not check
+  any other PIN. A provider whose PIN is not the one which another provider logged
+  in with fails with `CKR_PIN_INCORRECT`; but if *other code* in the process
+  logged in, a wrong PIN is not noticed. After changing the PIN of a token,
+  dispose the providers which use the old one.
 * **Lifetime**: the native library is loaded once per process and finalized
-  (`C_Finalize`) when the last provider using it is disposed.
+  (`C_Finalize`) when the last provider using it is disposed, and its running
+  operations have ended.
