@@ -338,7 +338,9 @@ public class XmlDigSig
         else
         {
             isValid = signedXml.CheckSignatureReturningKey( out var signingKey );
-            signer = signingKey != null ? FindCertificate( signedXml, signingKey ) : null;
+
+            using ( signingKey )
+                signer = signingKey != null ? FindCertificate( signedXml, signingKey ) : null;
         }
 
         isValid = references.RestoreAndCheck( document, signatureElement, isValid );
@@ -642,7 +644,7 @@ public class XmlDigSig
             if ( extra != null )
             {
                 foreach ( var transform in extra )
-                    reference.AddTransform( PruningXPathTransform.Replace( transform ) );
+                    reference.AddTransform( CopyTransform( transform ) );
             }
         }
 
@@ -653,7 +655,7 @@ public class XmlDigSig
         if ( options.ReferenceTransforms != null )
         {
             foreach ( var transform in options.ReferenceTransforms )
-                reference.AddTransform( PruningXPathTransform.Replace( transform ) );
+                reference.AddTransform( CopyTransform( transform ) );
         }
 
 
@@ -663,6 +665,35 @@ public class XmlDigSig
         reference.AddTransform( CreateCanonicalizationTransform( options.Canonicalization ) );
 
         return reference;
+    }
+
+
+    /// <summary>
+    /// A transform for a single signature: one holds the content which it is
+    /// transforming, so the caller's cannot be used by several signatures at once.
+    /// </summary>
+    /// <remarks>
+    /// Only the transforms of .NET and of this library can be copied: others may
+    /// have a state which is not in their XML.
+    /// </remarks>
+    private static Transform CopyTransform( Transform transform )
+    {
+        var type = transform.GetType();
+
+        if ( type == typeof( XmlDsigXPathTransform ) )
+            return PruningXPathTransform.Replace( transform );
+
+        if ( type.Assembly != typeof( Transform ).Assembly && type.Assembly != typeof( XmlDigSig ).Assembly )
+            return transform;
+
+        if ( type.GetConstructor( Type.EmptyTypes ) == null )
+            return transform;
+
+        var copy = (Transform) Activator.CreateInstance( type )!;
+        copy.Algorithm = transform.Algorithm;
+        copy.LoadInnerXml( transform.GetXml().ChildNodes );
+
+        return copy;
     }
 
 

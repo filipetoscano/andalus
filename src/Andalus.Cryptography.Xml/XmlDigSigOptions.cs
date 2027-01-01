@@ -32,7 +32,9 @@ public class XmlDigSigOptions
     /// </summary>
     /// <remarks>
     /// Transforms will be added after the signature transformation and
-    /// before document canonicalization.
+    /// before document canonicalization. Each signature uses a copy of them, so
+    /// that several threads can share the same options; but for transforms of other
+    /// libraries, which cannot be copied, and so must not be shared.
     /// </remarks>
     public List<Transform>? ReferenceTransforms { get; set; }
 }

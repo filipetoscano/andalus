@@ -92,7 +92,10 @@ internal sealed class ReferenceChecker
     {
         // The same one which the transform has read
         var source = transformElement.ChildNodes.OfType<XmlElement>().First( x => x.LocalName == "XPath" );
-        var element = (XmlElement) source.CloneNode( true );
+
+        // In another document: creating nodes in the caller's would change it
+        var document = new XmlDocument();
+        var element = (XmlElement) document.ImportNode( source, true );
 
         foreach ( var (prefix, uri) in source.CreateNavigator()!.GetNamespacesInScope( XmlNamespaceScope.ExcludeXml ) )
         {
@@ -100,7 +103,7 @@ internal sealed class ReferenceChecker
                 element.SetAttribute( "xmlns:" + prefix, uri );
         }
 
-        var parent = source.OwnerDocument.CreateElement( "Transform" );
+        var parent = document.CreateElement( "Transform" );
         parent.AppendChild( element );
         transform.LoadInnerXml( parent.ChildNodes );
     }

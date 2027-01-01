@@ -4,6 +4,7 @@ using Azure.Identity;
 using Azure.Security.KeyVault.Keys;
 using Azure.Security.KeyVault.Keys.Cryptography;
 using System.Buffers.Text;
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
 using KvKeyType = Azure.Security.KeyVault.Keys.KeyType;
@@ -15,6 +16,12 @@ public class KeyVaultCryptoProvider : ICryptoProvider
 {
     private readonly KeyClient _kc;
     private readonly string? _keyExchangeKeyName;
+
+    /// <summary>
+    /// Clients which have signed, by key id. A client gets the key from Key Vault
+    /// before it first signs: with a new one, each signature takes two requests.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, CryptographyClient> _signers = new();
 
 
     /// <summary />
@@ -128,6 +135,7 @@ public class KeyVaultCryptoProvider : ICryptoProvider
         var kid = new KeyVaultKeyIdentifier( new Uri( key.KeyId ) );
 
         var op = await _kc.StartDeleteKeyAsync( kid.Name, cancellationToken ).ConfigureAwait( false );
+        _signers.TryRemove( key.KeyId, out _ );
 
         return new RemoveResult()
         {
@@ -155,8 +163,12 @@ public class KeyVaultCryptoProvider : ICryptoProvider
          * 
          */
         var kid = new KeyVaultKeyIdentifier( new Uri( key.KeyId ) );
-        var client = _kc.GetCryptographyClient( kid.Name, kid.Version );
+        var client = _signers.GetValueOrDefault( key.KeyId ) ?? _kc.GetCryptographyClient( kid.Name, kid.Version );
         var result = await client.SignAsync( sigAlgo, bytes, cancellationToken ).ConfigureAwait( false );
+
+        // Without a version, the key which the client got may no longer be the current one
+        if ( string.IsNullOrEmpty( kid.Version ) == false )
+            _signers.TryAdd( key.KeyId, client );
 
 
         /*

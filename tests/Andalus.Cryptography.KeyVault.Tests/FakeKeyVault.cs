@@ -38,6 +38,11 @@ internal sealed class FakeKeyClient : KeyClient
     public List<string> Deleted { get; } = new();
 
     /// <summary>
+    /// Clients created. The real one gets the key before it is first used.
+    /// </summary>
+    public int ClientsCreated { get; private set; }
+
+    /// <summary>
     /// When set, delete operations never complete on their own.
     /// </summary>
     public bool HoldDeletion { get; set; }
@@ -215,6 +220,8 @@ internal sealed class FakeKeyClient : KeyClient
     /// </remarks>
     public override CryptographyClient GetCryptographyClient( string keyName, string? keyVersion = null )
     {
+        ClientsCreated++;
+
         return new FakeCryptographyClient( keyName, Find( keyName, keyVersion ) );
     }
 

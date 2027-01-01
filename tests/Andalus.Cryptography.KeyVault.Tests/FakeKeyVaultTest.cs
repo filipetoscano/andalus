@@ -65,6 +65,37 @@ public class FakeKeyVaultTest
 
 
     /// <summary>
+    /// A new client takes one more request, to get the key: signing again must not
+    /// need one.
+    /// </summary>
+    [Fact]
+    public async Task SigningAgainReusesClient()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (p, kv) = Create();
+        var hash = SHA256.HashData( "data"u8 );
+
+        var key1 = await p.CreateKeyPairAsync( new KeyCreationOptions() { KeyName = "one", KeyType = KeyType.EcdsaP256 }, ct );
+        var key2 = await p.CreateKeyPairAsync( new KeyCreationOptions() { KeyName = "two", KeyType = KeyType.EcdsaP256 }, ct );
+
+        foreach ( var key in new[] { key1, key2, key1, key2, key1 } )
+        {
+            var signature = ( await p.SignHashAsync( key, hash, HashAlgorithmName.SHA256, ct ) ).Signature;
+
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo( await p.GetPublicKeyAsync( key, ct ), out _ );
+            Assert.True( ecdsa.VerifyHash( hash, signature, DSASignatureFormat.Rfc3279DerSequence ) );
+        }
+
+        Assert.Equal( 2, kv.ClientsCreated );
+
+        // A removed key's client is not kept
+        await p.RemoveKeyPairAsync( key1, ct );
+        await Assert.ThrowsAsync<RequestFailedException>( () => p.SignHashAsync( key1, hash, HashAlgorithmName.SHA256, ct ) );
+    }
+
+
+    /// <summary>
     /// Key pairs as KeyPair.CreateKey makes them (SEC1 / PKCS#1 private keys),
     /// and as PKCS#8: all must import.
     /// </summary>

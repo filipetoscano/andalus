@@ -13,6 +13,19 @@ dotnet add package Andalus.Cryptography.Xml
 ```
 
 
+Threads
+-------------------------------------------------------------------------------
+
+`XmlDigSig` can sign and verify from several threads at once.
+
+* The same `XmlDigSigOptions`, certificate and `XPathExclusion` list can be used
+  for all signatures, as long as nothing changes them meanwhile. Transforms of
+  other libraries in `ReferenceTransforms` are the exception: give each signature
+  its own.
+* Each signature needs its own `XmlDocument`: signing changes the document which
+  it is given. Verifying does not, so several threads can verify the same one.
+
+
 Verifying
 -------------------------------------------------------------------------------
 
