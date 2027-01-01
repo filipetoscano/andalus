@@ -503,12 +503,13 @@ public class XmlDigSig
         /*
          * 
          */
-        var doc = new XmlDocument { PreserveWhitespace = true };
-
         var signedXml = CreateSignedXml( null );
 
         string objectId = "signed-" + Guid.NewGuid().ToString();
-        var dataObject = new DataObject( objectId, "", "", (XmlElement) doc.ImportNode( document.DocumentElement!, true ) );
+
+        // A copy: the caller may change the document while the provider signs
+        var content = new XmlDocument { PreserveWhitespace = true };
+        var dataObject = new DataObject( objectId, "", "", (XmlElement) content.ImportNode( document.DocumentElement!, true ) );
         signedXml.AddObject( dataObject );
 
 
@@ -526,7 +527,12 @@ public class XmlDigSig
          *
          */
         var xmlSig = await ComputeSignatureAsync( signedXml, provider, key, hashAlgorithm, options, cancellationToken ).ConfigureAwait( false );
-        doc.AppendChild( doc.ImportNode( xmlSig, true ) );
+
+        // Not copied, since it holds the whole content: without a document to
+        // sign, SignedXml creates the signature in a new one
+        var doc = xmlSig.OwnerDocument;
+        doc.PreserveWhitespace = true;
+        doc.AppendChild( xmlSig );
 
         return doc;
     }
@@ -594,7 +600,7 @@ public class XmlDigSig
             if ( extra != null )
             {
                 foreach ( var transform in extra )
-                    reference.AddTransform( transform );
+                    reference.AddTransform( Optimize( transform ) );
             }
         }
 
@@ -605,7 +611,7 @@ public class XmlDigSig
         if ( options.ReferenceTransforms != null )
         {
             foreach ( var transform in options.ReferenceTransforms )
-                reference.AddTransform( transform );
+                reference.AddTransform( Optimize( transform ) );
         }
 
 
@@ -615,6 +621,18 @@ public class XmlDigSig
         reference.AddTransform( CreateCanonicalizationTransform( options.Canonicalization ) );
 
         return reference;
+    }
+
+
+    /// <summary>
+    /// The same transform, but faster, where there is one.
+    /// </summary>
+    private static Transform Optimize( Transform transform )
+    {
+        // Not for derived classes: they may do something else
+        return transform.GetType() == typeof( XmlDsigXPathTransform )
+            ? new PruningXPathTransform( (XmlDsigXPathTransform) transform )
+            : transform;
     }
 
 
