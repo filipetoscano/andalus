@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Andalus.Cryptography.Benchmarks/Andalus.Cryptography.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/cicd/">
     <File Path=".github/dependabot.yml" />
     <File Path=".github/workflows/ci.yml" />

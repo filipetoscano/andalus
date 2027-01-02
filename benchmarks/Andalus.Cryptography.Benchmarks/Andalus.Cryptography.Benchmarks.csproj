@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Andalus.Cryptography\Andalus.Cryptography.csproj" />
+    <ProjectReference Include="..\..\src\Andalus.Cryptography.Xml\Andalus.Cryptography.Xml.csproj" />
+    <ProjectReference Include="..\..\src\Andalus.Xml.Ubl\Andalus.Xml.Ubl.csproj" />
+  </ItemGroup>
+
+</Project>
