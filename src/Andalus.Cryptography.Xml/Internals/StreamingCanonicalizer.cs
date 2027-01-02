@@ -5,14 +5,15 @@ using System.Xml;
 namespace Andalus.Cryptography.Xml.Internals;
 
 /// <summary>
-/// Exclusive XML Canonicalization 1.0, without comments, of a whole document which
-/// is read one node at a time.
+/// Canonical form, without comments, of a whole document which is read one node at
+/// a time.
 /// </summary>
 /// <remarks>
-/// .NET has one in <see cref="XmlDictionaryWriter" />, but it does not accept
-/// processing instructions.
+/// Canonical XML 1.0 and 1.1 are the same for a whole document: they only differ in
+/// how they treat part of one. .NET has an exclusive one in <see cref="XmlDictionaryWriter" />,
+/// but it does not accept processing instructions.
 /// </remarks>
-internal sealed class ExclusiveCanonicalizer
+internal sealed class StreamingCanonicalizer
 {
     private const string XmlNamespace = "http://www.w3.org/XML/1998/namespace";
     private const string XmlnsNamespace = "http://www.w3.org/2000/xmlns/";
@@ -43,7 +44,19 @@ internal sealed class ExclusiveCanonicalizer
     private readonly List<(string Namespace, string LocalName, string Prefix, string Value)> _attributes = new();
     private readonly List<(string Prefix, string Namespace)> _declarations = new();
 
+    private readonly bool _isInclusive;
     private bool _isRootClosed;
+
+
+    /// <summary />
+    /// <param name="isInclusive">
+    /// Whether all namespace declarations are kept, as in Canonical XML; otherwise,
+    /// only those in use, as in Exclusive Canonical XML.
+    /// </param>
+    public StreamingCanonicalizer( bool isInclusive )
+    {
+        _isInclusive = isInclusive;
+    }
 
 
     /// <summary>
@@ -70,8 +83,9 @@ internal sealed class ExclusiveCanonicalizer
 
 
         /*
-         * Only the prefixes which the element itself uses are declared, where they
-         * are first used. The default namespace does not apply to attributes.
+         * When exclusive, only the prefixes which the element itself uses are
+         * declared, where they are first used. When inclusive, those which it
+         * declares. The default namespace does not apply to attributes.
          */
         Declare( prefix, reader.NamespaceURI );
 
@@ -80,7 +94,12 @@ internal sealed class ExclusiveCanonicalizer
             var ns = reader.NamespaceURI;
 
             if ( ns == XmlnsNamespace )
+            {
+                if ( _isInclusive == true )
+                    Declare( reader.Prefix.Length == 0 ? "" : reader.LocalName, reader.Value );
+
                 continue;
+            }
 
             _attributes.Add( (ns, reader.LocalName, reader.Prefix, reader.Value) );
 

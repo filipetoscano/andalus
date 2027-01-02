@@ -1,4 +1,5 @@
-﻿using System.Security.Cryptography;
+﻿using Andalus.Cryptography.Xml.Algorithms;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Cryptography.Xml;
 using System.Xml;
@@ -12,14 +13,16 @@ namespace Andalus.Cryptography.Xml.Internals;
 internal sealed class StreamingSignatureChecker
 {
     private readonly string _id;
-    private readonly List<(HashAlgorithmName Algorithm, byte[] Digest)> _expected = new();
+    private readonly int? _index;
+    private readonly List<(DocumentDigest Digest, byte[] Value)> _expected = new();
     private bool _isValid;
     private string? _error;
 
 
     /// <summary />
-    private StreamingSignatureChecker( XmlElement signatureElement )
+    private StreamingSignatureChecker( XmlElement signatureElement, int? index )
     {
+        _index = index;
         _id = signatureElement.GetAttribute( "Id" );
     }
 
@@ -31,23 +34,28 @@ internal sealed class StreamingSignatureChecker
 
 
     /// <summary>
-    /// Hash algorithms of the digests of the document which the signature has: none
-    /// when it is not valid.
+    /// Digests of the document which the signature has: none when it is not valid.
     /// </summary>
-    public IEnumerable<HashAlgorithmName> Algorithms => _isValid == true ? _expected.Select( x => x.Algorithm ) : [];
+    public IEnumerable<DocumentDigest> Digests => _isValid == true ? _expected.Select( x => x.Digest ) : [];
 
 
     /// <summary>
     /// Checks the signature value, the digests of what is within the signature, and
     /// its XAdES properties.
     /// </summary>
-    public static StreamingSignatureChecker Check( XmlElement signatureElement, X509Certificate2 certificate, bool enveloped )
+    /// <param name="signatureElement">Signature, within what it takes from the elements around it.</param>
+    /// <param name="certificate">Trusted certificate.</param>
+    /// <param name="index">
+    /// Position of an enveloped signature among those in the document; <c>null</c> for
+    /// a detached one.
+    /// </param>
+    public static StreamingSignatureChecker Check( XmlElement signatureElement, X509Certificate2 certificate, int? index )
     {
-        var checker = new StreamingSignatureChecker( signatureElement );
+        var checker = new StreamingSignatureChecker( signatureElement, index );
 
         try
         {
-            checker._error = checker.CheckCore( signatureElement, certificate, enveloped );
+            checker._error = checker.CheckCore( signatureElement, certificate );
         }
         catch ( Exception ex ) when ( XmlDigSig.IsMalformedSignature( ex ) == true )
         {
@@ -63,15 +71,15 @@ internal sealed class StreamingSignatureChecker
     /// <summary>
     /// Checks the digests of the document.
     /// </summary>
-    /// <param name="getDigest">Actual digest of the document.</param>
-    public StreamingVerifySignatureResult Complete( Func<HashAlgorithmName, byte[]> getDigest )
+    /// <param name="digests">Actual digests of the document.</param>
+    public StreamingVerifySignatureResult Complete( DigestConsumer digests )
     {
         return new StreamingVerifySignatureResult()
         {
             Id = _id,
             IsValid = _isValid == true
                 && _expected.Count > 0
-                && _expected.All( x => getDigest( x.Algorithm ).AsSpan().SequenceEqual( x.Digest ) ),
+                && _expected.All( x => digests.Get( x.Digest ).AsSpan().SequenceEqual( x.Value ) ),
             Error = _error,
         };
     }
@@ -80,22 +88,27 @@ internal sealed class StreamingSignatureChecker
     /// <summary>
     /// Sets <see cref="_isValid" />, and returns why it is not, when known.
     /// </summary>
-    private string? CheckCore( XmlElement signatureElement, X509Certificate2 certificate, bool enveloped )
+    private string? CheckCore( XmlElement signatureElement, X509Certificate2 certificate )
     {
         var document = signatureElement.OwnerDocument;
         var signedXml = new AndalusSignedXml( document ) { SignatureFormatValidator = ReferenceChecker.IsValidFormat };
         signedXml.LoadXml( signatureElement );
 
-        var method = signatureElement.SelectSingleNode( "ds:SignedInfo/ds:CanonicalizationMethod", XmlNs.CreateManager() );
+        var ns = XmlNs.CreateManager();
+        var method = signatureElement.SelectSingleNode( "ds:SignedInfo/ds:CanonicalizationMethod", ns );
 
-        if ( signedXml.SignedInfo!.CanonicalizationMethod != SignedXml.XmlDsigExcC14NTransformUrl || method!.ChildNodes.OfType<XmlElement>().Any() == true )
-            return NotSupported( $"the canonicalization method '{signedXml.SignedInfo.CanonicalizationMethod}', or its parameters" );
+        // SignedXml checks this too, but would not say why the signature is not valid
+        if ( ReferenceChecker.IsValidFormat( signedXml ) == false )
+            return $"The canonicalization method '{signedXml.SignedInfo!.CanonicalizationMethod}' is not allowed, or the signature value is truncated.";
+
+        if ( method!.ChildNodes.OfType<XmlElement>().Any() == true )
+            return NotSupported( "a canonicalization method with parameters" );
 
 
         /*
          * Every reference must be known to be digested in the same way as here.
          */
-        var references = signedXml.SignedInfo.References.Cast<Reference>().ToArray();
+        var references = signedXml.SignedInfo!.References.Cast<Reference>().ToArray();
 
         foreach ( var reference in references )
         {
@@ -105,7 +118,7 @@ internal sealed class StreamingSignatureChecker
             if ( isDocument == false && ( reference.Uri is not { Length: > 1 } uri || uri[ 0 ] != '#' || uri.Contains( '(' ) == true ) )
                 return NotSupported( $"a reference to '{reference.Uri}'" );
 
-            if ( isDocument == true && enveloped == true )
+            if ( isDocument == true && _index != null )
             {
                 if ( transforms.FirstOrDefault()?.Algorithm != SignedXml.XmlDsigEnvelopedSignatureTransformUrl )
                     return NotSupported( "a document reference without the enveloped signature transform" );
@@ -113,12 +126,11 @@ internal sealed class StreamingSignatureChecker
                 transforms.RemoveAt( 0 );
             }
 
-            if ( transforms is not [ XmlDsigExcC14NTransform { Algorithm: SignedXml.XmlDsigExcC14NTransformUrl } transform ]
-                || string.IsNullOrEmpty( transform.InclusiveNamespacesPrefixList ) == false )
+            if ( IsInclusive( transforms ) is not { } isInclusive )
                 return NotSupported( $"the transforms of the reference to '{reference.Uri}'" );
 
             if ( isDocument == true )
-                _expected.Add( (ToHashAlgorithm( reference.DigestMethod ), reference.DigestValue ?? []) );
+                _expected.Add( (new DocumentDigest( ToHashAlgorithm( reference.DigestMethod ), isInclusive, _index ), reference.DigestValue ?? []) );
         }
 
         if ( _expected.Count == 0 )
@@ -126,15 +138,30 @@ internal sealed class StreamingSignatureChecker
 
 
         /*
-         * The value is still checked over the whole of ds:SignedInfo, as it was
-         * read: taking a reference out only leaves its digest to be checked later.
+         * The value first: only then does what the signature says matter.
          */
-        SetReferences( signedXml, references.Where( x => x.Uri != "" ) );
-        var isValid = signedXml.CheckSignature( certificate, verifySignatureOnly: true );
-        SetReferences( signedXml, references );
+        var signedInfo = (XmlElement) signatureElement.SelectSingleNode( "ds:SignedInfo", ns )!;
 
-        if ( isValid == false )
+        if ( VerifyValue( signedXml, signedInfo, certificate ) == false )
             return null;
+
+        foreach ( var reference in references.Where( x => x.Uri != "" ) )
+        {
+            // Comments are left out of these, whatever the canonicalization
+            var canonicalization = IsInclusive( Transforms( reference.TransformChain ).ToList() ) == false
+                ? SignedXml.XmlDsigExcC14NTransformUrl
+                : reference.TransformChain.Count > 0 && reference.TransformChain[ 0 ] is XmlDsigC14N11Transform or XmlDsigC14N11WithCommentsTransform
+                    ? XmlDsigC14N11Transform.AlgorithmUri
+                    : SignedXml.XmlDsigC14NTransformUrl;
+
+            var element = signedXml.GetIdElement( document, reference.Uri![ 1.. ] )
+                ?? throw new CryptographicException( $"The reference to '{reference.Uri}' is not within the signature." );
+
+            var digest = ElementDigest.Compute( element, canonicalization, ToHashAlgorithm( reference.DigestMethod ) );
+
+            if ( digest.AsSpan().SequenceEqual( reference.DigestValue ) == false )
+                return null;
+        }
 
         var error = XadesVerifier.Check( signedXml, document, signatureElement, certificate );
         _isValid = error == null;
@@ -143,8 +170,80 @@ internal sealed class StreamingSignatureChecker
     }
 
 
+    /// <summary>
+    /// Whether the canonicalization of a reference is inclusive, from its transforms:
+    /// <c>null</c> when there is any other one.
+    /// </summary>
+    private static bool? IsInclusive( List<Transform> transforms )
+    {
+        // What a reference has by default
+        if ( transforms.Count == 0 )
+            return true;
+
+        if ( transforms.Count > 1 )
+            return null;
+
+
+        /*
+         * With comments or without is the same: a reference such as "" leaves them
+         * out before its transforms.
+         */
+        return transforms[ 0 ].Algorithm switch
+        {
+            SignedXml.XmlDsigC14NTransformUrl
+                or SignedXml.XmlDsigC14NWithCommentsTransformUrl
+                or XmlDsigC14N11Transform.AlgorithmUri
+                or XmlDsigC14N11WithCommentsTransform.AlgorithmUri => true,
+
+            SignedXml.XmlDsigExcC14NTransformUrl
+                or SignedXml.XmlDsigExcC14NWithCommentsTransformUrl when HasPrefixList( transforms[ 0 ] ) == false => false,
+
+            _ => null,
+        };
+    }
+
+
+    /// <summary>
+    /// Whether exclusive canonicalization treats some prefixes as the inclusive one does.
+    /// </summary>
+    private static bool HasPrefixList( Transform transform )
+    {
+        return transform is not XmlDsigExcC14NTransform exclusive || string.IsNullOrEmpty( exclusive.InclusiveNamespacesPrefixList ) == false;
+    }
+
+
     /// <summary />
     private static string NotSupported( string what ) => $"The signature has {what}, which is not supported when streaming: use XmlDigSig.";
+
+
+    /// <summary>
+    /// Verifies <c>ds:SignatureValue</c>.
+    /// </summary>
+    private static bool VerifyValue( SignedXml signedXml, XmlElement signedInfo, X509Certificate2 certificate )
+    {
+        var (family, algorithm) = signedXml.SignedInfo!.SignatureMethod switch
+        {
+            EcdsaSha256SignatureDescription.AlgorithmUrl => (KeyFamily.Ecdsa, HashAlgorithmName.SHA256),
+            EcdsaSha384SignatureDescription.AlgorithmUrl => (KeyFamily.Ecdsa, HashAlgorithmName.SHA384),
+            EcdsaSha512SignatureDescription.AlgorithmUrl => (KeyFamily.Ecdsa, HashAlgorithmName.SHA512),
+            SignedXml.XmlDsigRSASHA256Url => (KeyFamily.Rsa, HashAlgorithmName.SHA256),
+            SignedXml.XmlDsigRSASHA384Url => (KeyFamily.Rsa, HashAlgorithmName.SHA384),
+            SignedXml.XmlDsigRSASHA512Url => (KeyFamily.Rsa, HashAlgorithmName.SHA512),
+            var other => throw new CryptographicException( NotSupported( $"the signature method '{other}'" ) ),
+        };
+
+        var hash = ElementDigest.Compute( signedInfo, signedXml.SignedInfo.CanonicalizationMethod, algorithm );
+        var value = signedXml.SignatureValue ?? [];
+
+        if ( family == KeyFamily.Ecdsa )
+        {
+            using var ecdsa = certificate.GetECDsaPublicKey();
+            return ecdsa != null && ecdsa.VerifyHash( hash, value );
+        }
+
+        using var rsa = certificate.GetRSAPublicKey();
+        return rsa != null && rsa.VerifyHash( hash, value, algorithm, RSASignaturePadding.Pkcs1 );
+    }
 
 
     /// <summary />
@@ -155,15 +254,6 @@ internal sealed class StreamingSignatureChecker
         SignedXml.XmlDsigSHA512Url => HashAlgorithmName.SHA512,
         _ => throw new CryptographicException( NotSupported( $"the digest method '{digestMethod}'" ) ),
     };
-
-
-    /// <summary />
-    private static void SetReferences( SignedXml signedXml, IEnumerable<Reference> references )
-    {
-        var list = signedXml.SignedInfo!.References;
-        list.Clear();
-        list.AddRange( references.ToArray() );
-    }
 
 
     /// <summary />

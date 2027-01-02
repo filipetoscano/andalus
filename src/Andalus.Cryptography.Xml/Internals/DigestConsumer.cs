@@ -4,6 +4,18 @@ using System.Xml;
 namespace Andalus.Cryptography.Xml.Internals;
 
 /// <summary>
+/// A digest of a document.
+/// </summary>
+/// <param name="Algorithm">Hash algorithm.</param>
+/// <param name="IsInclusive">Canonicalization: see <see cref="StreamingCanonicalizer" />.</param>
+/// <param name="Signature">
+/// Signature which is left out, by its position among those in the document; <c>null</c>
+/// for none.
+/// </param>
+internal readonly record struct DocumentDigest( HashAlgorithmName Algorithm, bool IsInclusive, int? Signature = null );
+
+
+/// <summary>
 /// Digests the canonical form of a document: as a whole, or as signed by each of the
 /// enveloped signatures in it, which leaves out that signature.
 /// </summary>
@@ -11,8 +23,11 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
 {
     private const int FlushSize = 32 * 1024;
 
-    private readonly ExclusiveCanonicalizer _canonicalizer = new();
-    private readonly List<(int? Signature, HashAlgorithmName Algorithm, IncrementalHash Hash)> _digests = new();
+    /// <summary>
+    /// The canonical forms which the digests need: at most two.
+    /// </summary>
+    private readonly List<(bool IsInclusive, StreamingCanonicalizer Canonicalizer)> _forms = new();
+    private readonly Dictionary<DocumentDigest, IncrementalHash> _digests = new();
 
     /// <summary>
     /// Signatures which are open, from the outermost: index, and depth.
@@ -26,7 +41,8 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
 
     /// <summary />
     /// <param name="content">
-    /// Receives the canonical form of the document without any signature, when given.
+    /// Receives the canonical form of the document without any signature, when given:
+    /// that of the first digest.
     /// </param>
     public DigestConsumer( Stream? content = null )
     {
@@ -41,27 +57,29 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
 
 
     /// <summary>
+    /// Document with only the document element, and what a signature within it takes
+    /// from it, once the document is read.
+    /// </summary>
+    public XmlDocument? Container { get; private set; }
+
+
+    /// <summary>
     /// Adds a digest to compute.
     /// </summary>
-    /// <param name="algorithm">Hash algorithm.</param>
-    /// <param name="signature">
-    /// Signature to leave out, by its position among those in the document; <c>null</c>
-    /// for none.
-    /// </param>
-    public void Add( HashAlgorithmName algorithm, int? signature = null )
+    public void Add( DocumentDigest digest )
     {
-        if ( _digests.Any( x => x.Signature == signature && x.Algorithm == algorithm ) == false )
-            _digests.Add( (signature, algorithm, IncrementalHash.CreateHash( algorithm )) );
+        if ( _digests.ContainsKey( digest ) == false )
+            _digests.Add( digest, IncrementalHash.CreateHash( digest.Algorithm ) );
+
+        if ( _forms.Any( x => x.IsInclusive == digest.IsInclusive ) == false )
+            _forms.Add( (digest.IsInclusive, new StreamingCanonicalizer( digest.IsInclusive )) );
     }
 
 
     /// <summary>
     /// Digest which was added, once the document is read.
     /// </summary>
-    public byte[] Get( HashAlgorithmName algorithm, int? signature = null )
-    {
-        return _digests.Single( x => x.Signature == signature && x.Algorithm == algorithm ).Hash.GetCurrentHash();
-    }
+    public byte[] Get( DocumentDigest digest ) => _digests[ digest ].GetCurrentHash();
 
 
     /// <inheritdoc />
@@ -70,20 +88,25 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
         if ( this.ReservedId != null )
             CheckIds( reader );
 
+        if ( depth == 0 )
+            this.Container = CreateContainer( reader );
+
         if ( IsSignature( reader ) == true )
         {
             Drain();
             _open.Add( (_signatures++, depth) );
         }
 
-        _canonicalizer.StartElement( reader );
+        foreach ( var (_, canonicalizer) in _forms )
+            canonicalizer.StartElement( reader );
     }
 
 
     /// <inheritdoc />
     protected override void EndElement( int depth, bool isEmpty )
     {
-        _canonicalizer.EndElement();
+        foreach ( var (_, canonicalizer) in _forms )
+            canonicalizer.EndElement();
 
         if ( _open.Count > 0 && _open[ ^1 ].Depth == depth )
         {
@@ -94,15 +117,35 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
 
 
     /// <inheritdoc />
-    protected override void Text( char[] buffer, int count ) => _canonicalizer.Text( buffer.AsSpan( 0, count ) );
+    protected override void Text( char[] buffer, int count )
+    {
+        foreach ( var (_, canonicalizer) in _forms )
+            canonicalizer.Text( buffer.AsSpan( 0, count ) );
+    }
 
 
     /// <inheritdoc />
-    protected override void ProcessingInstruction( string target, string data ) => _canonicalizer.ProcessingInstruction( target, data );
+    protected override void ProcessingInstruction( string target, string data )
+    {
+        foreach ( var (_, canonicalizer) in _forms )
+            canonicalizer.ProcessingInstruction( target, data );
+    }
 
 
     /// <inheritdoc />
-    protected override bool MustFlush => _canonicalizer.Written.Length >= FlushSize || _pending.Length >= FlushSize;
+    protected override bool MustFlush
+    {
+        get
+        {
+            foreach ( var (_, canonicalizer) in _forms )
+            {
+                if ( canonicalizer.Written.Length >= FlushSize )
+                    return true;
+            }
+
+            return _pending.Length >= FlushSize;
+        }
+    }
 
 
     /// <inheritdoc />
@@ -124,21 +167,25 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
     /// </summary>
     private void Drain()
     {
-        var written = _canonicalizer.Written.Span;
-
-        if ( written.Length == 0 )
-            return;
-
-        foreach ( var digest in _digests )
+        for ( var i = 0; i < _forms.Count; i++ )
         {
-            if ( IsOpen( digest.Signature ) == false )
-                digest.Hash.AppendData( written );
+            var (isInclusive, canonicalizer) = _forms[ i ];
+            var written = canonicalizer.Written.Span;
+
+            if ( written.Length == 0 )
+                continue;
+
+            foreach ( var (digest, hash) in _digests )
+            {
+                if ( digest.IsInclusive == isInclusive && IsOpen( digest.Signature ) == false )
+                    hash.AppendData( written );
+            }
+
+            if ( _content != null && i == 0 && _open.Count == 0 )
+                _pending.Write( written );
+
+            canonicalizer.Clear();
         }
-
-        if ( _content != null && _open.Count == 0 )
-            _pending.Write( written );
-
-        _canonicalizer.Clear();
     }
 
 
@@ -152,6 +199,24 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
         }
 
         return false;
+    }
+
+
+    /// <summary />
+    private static XmlDocument CreateContainer( XmlReader reader )
+    {
+        var context = new SignatureContext();
+        context.StartElement( reader, 0 );
+
+        var container = new XmlDocument() { PreserveWhitespace = true };
+
+        using ( var writer = container.CreateNavigator()!.AppendChild() )
+        {
+            context.WriteStart( writer, ( (IXmlNamespaceResolver) reader ).GetNamespacesInScope( XmlNamespaceScope.ExcludeXml ) );
+            writer.WriteEndElement();
+        }
+
+        return container;
     }
 
 
@@ -172,7 +237,7 @@ internal sealed class DigestConsumer : XmlStreamConsumer, IDisposable
     /// <summary />
     public void Dispose()
     {
-        foreach ( var digest in _digests )
-            digest.Hash.Dispose();
+        foreach ( var hash in _digests.Values )
+            hash.Dispose();
     }
 }

@@ -8,8 +8,8 @@ namespace Andalus.Cryptography.Xml.Internals;
 /// Takes the signatures out of a document: they are small, so they are kept in memory.
 /// </summary>
 /// <remarks>
-/// Each is in a document of its own, without the namespaces declared around it which
-/// it does not use. These do not matter to exclusive canonicalization.
+/// Each is in a document of its own, within an element which has what it takes from
+/// those around it: see <see cref="SignatureContext" />.
 /// </remarks>
 internal sealed class SignatureCollector : NodeWriter
 {
@@ -29,6 +29,7 @@ internal sealed class SignatureCollector : NodeWriter
     /// </summary>
     internal const int MaxDepth = 256;
 
+    private readonly SignatureContext _context = new();
     private readonly StringBuilder _xml = new();
     private XmlWriter? _writer;
     private int _depth;
@@ -59,6 +60,19 @@ internal sealed class SignatureCollector : NodeWriter
             _xml.Clear();
             _writer = XmlWriter.Create( _xml, Settings( omitDeclaration: true ) );
             this.IsSignatureDocument |= depth == 0;
+
+            if ( depth > 0 )
+            {
+                var namespaces = ( (IXmlNamespaceResolver) reader ).GetNamespacesInScope( XmlNamespaceScope.ExcludeXml );
+
+                // Has those which the signature itself declares too, which makes no
+                // difference to what is within it
+                _context.WriteStart( _writer, namespaces );
+            }
+        }
+        else if ( _writer == null )
+        {
+            _context.StartElement( reader, depth );
         }
 
         if ( _writer != null && depth - _depth > MaxDepth )
@@ -72,10 +86,20 @@ internal sealed class SignatureCollector : NodeWriter
     /// <inheritdoc />
     protected override void EndElement( int depth, bool isEmpty )
     {
+        if ( _writer == null )
+        {
+            _context.EndElement( depth );
+            return;
+        }
+
         base.EndElement( depth, isEmpty );
 
-        if ( _writer == null || depth != _depth )
+        if ( depth != _depth )
             return;
+
+        // The element around it
+        if ( depth > 0 )
+            _writer.WriteEndElement();
 
         // What the writer still had is only counted now
         _writer.Flush();

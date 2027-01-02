@@ -9,7 +9,7 @@ namespace Andalus.Cryptography.Xml.Tests.Internals;
 /// <summary>
 /// Streaming canonical form, against the one which .NET computes.
 /// </summary>
-public class ExclusiveCanonicalizerTests
+public class StreamingCanonicalizerTests
 {
     /// <summary />
     [Theory]
@@ -36,7 +36,8 @@ public class ExclusiveCanonicalizerTests
     [InlineData( "<?xml version='1.0'?>\n<?before data ?>\n<!-- c -->\n<r><?in  a<b ?><?none?></r>\n<?after?>\n<!-- c -->\n<?last x?>\n" )]
     public async Task SameAsDotNet( string xml )
     {
-        Assert.Equal( DotNet( xml ), await StreamingAsync( xml ) );
+        Assert.Equal( DotNet( xml, false ), await StreamingAsync( xml, false ) );
+        Assert.Equal( DotNet( xml, true ), await StreamingAsync( xml, true ) );
     }
 
 
@@ -57,7 +58,7 @@ public class ExclusiveCanonicalizerTests
             var padding = new string( 'x', XmlStreamConsumer.ChunkSize + i );
             var xml = $"<r><a>{padding}{special}{padding}{special}{special}</a>{( special[ 0 ] == '&' ? "" : $"<![CDATA[{padding}{special}{padding}]]>" )}</r>";
 
-            Assert.Equal( DotNet( xml ), await StreamingAsync( xml ) );
+            Assert.Equal( DotNet( xml, false ), await StreamingAsync( xml, false ) );
         }
     }
 
@@ -72,7 +73,8 @@ public class ExclusiveCanonicalizerTests
             Append( sb, new Random( seed ), new() { [ "" ] = "" }, 0 );
             var xml = sb.ToString();
 
-            Assert.True( DotNet( xml ) == await StreamingAsync( xml ), $"Seed {seed}: {xml}" );
+            Assert.True( DotNet( xml, false ) == await StreamingAsync( xml, false ), $"Exclusive, seed {seed}: {xml}" );
+            Assert.True( DotNet( xml, true ) == await StreamingAsync( xml, true ), $"Inclusive, seed {seed}: {xml}" );
         }
     }
 
@@ -127,7 +129,7 @@ public class ExclusiveCanonicalizerTests
 
 
     /// <summary />
-    private static string DotNet( string xml )
+    private static string DotNet( string xml, bool isInclusive )
     {
         var doc = new XmlDocument() { PreserveWhitespace = true };
 
@@ -135,7 +137,7 @@ public class ExclusiveCanonicalizerTests
         using ( var reader = XmlReader.Create( new StringReader( xml ) ) )
             doc.Load( reader );
 
-        var transform = new XmlDsigExcC14NTransform();
+        Transform transform = isInclusive == true ? new XmlDsigC14NTransform() : new XmlDsigExcC14NTransform();
         transform.LoadInput( doc );
 
         using var output = new StreamReader( (Stream) transform.GetOutput( typeof( Stream ) ) );
@@ -144,15 +146,16 @@ public class ExclusiveCanonicalizerTests
 
 
     /// <summary />
-    private static async Task<string> StreamingAsync( string xml )
+    private static async Task<string> StreamingAsync( string xml, bool isInclusive )
     {
         var output = new MemoryStream();
         using var digests = new DigestConsumer( output );
-        digests.Add( HashAlgorithmName.SHA256 );
+        var digest = new DocumentDigest( HashAlgorithmName.SHA256, isInclusive );
+        digests.Add( digest );
 
         await digests.ReadAsync( new MemoryStream( Encoding.UTF8.GetBytes( xml ) ), TestContext.Current.CancellationToken );
 
-        Assert.Equal( SHA256.HashData( output.ToArray() ), digests.Get( HashAlgorithmName.SHA256 ) );
+        Assert.Equal( SHA256.HashData( output.ToArray() ), digests.Get( digest ) );
         return Encoding.UTF8.GetString( output.ToArray() );
     }
 }

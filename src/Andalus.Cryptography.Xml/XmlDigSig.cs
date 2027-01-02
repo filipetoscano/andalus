@@ -794,9 +794,11 @@ public class XmlDigSig
     /// <param name="hashAlgorithm">Hash algorithm.</param>
     /// <param name="options">Options.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <param name="documentDigest">
+    /// <param name="precomputed">
     /// Digest of the first reference, when already known: it replaces the one which
-    /// <see cref="SignedXml" /> computes. Only with exclusive canonicalization.
+    /// <see cref="SignedXml" /> computes. With it, a document whose document element
+    /// has the namespaces and <c>xml</c> attributes around where the signature will
+    /// be; or an empty one, when it will be by itself.
     /// </param>
     internal static async Task<XmlElement> ComputeSignatureAsync(
         SignedXml signedXml,
@@ -805,7 +807,7 @@ public class XmlDigSig
         HashAlgorithmName hashAlgorithm,
         XmlDigSigOptions options,
         CancellationToken cancellationToken,
-        byte[]? documentDigest = null )
+        (byte[] Digest, XmlDocument Container)? precomputed = null )
     {
         var family = key.KeyType.Family();
         using var capture = CreateHashCapture( key );
@@ -832,10 +834,10 @@ public class XmlDigSig
         var hash = ( (IHashCapture) capture ).Hash
             ?? throw new InvalidOperationException( "SignedXml did not ask for a signature." );
 
-        if ( documentDigest != null )
+        if ( precomputed is var (digest, container) )
         {
-            ( (Reference) signedXml.SignedInfo.References[ 0 ]! ).DigestValue = documentDigest;
-            hash = HashSignedInfo( signedXml.SignedInfo, hashAlgorithm, options );
+            ( (Reference) signedXml.SignedInfo.References[ 0 ]! ).DigestValue = digest;
+            hash = HashSignedInfo( signedXml, container, hashAlgorithm );
         }
 
         var result = await provider.SignHashAsync( key, hash, hashAlgorithm, cancellationToken ).ConfigureAwait( false );
@@ -850,20 +852,18 @@ public class XmlDigSig
 
 
     /// <summary>
-    /// Hash of <c>ds:SignedInfo</c> by itself, without the namespaces of the elements
-    /// around it: these do not matter to exclusive canonicalization.
+    /// Hash of <c>ds:SignedInfo</c>, with the signature where it will be: inclusive
+    /// canonicalization depends on the elements around it, which <paramref name="container" />
+    /// has.
     /// </summary>
-    private static byte[] HashSignedInfo( SignedInfo signedInfo, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
+    private static byte[] HashSignedInfo( SignedXml signedXml, XmlDocument container, HashAlgorithmName hashAlgorithm )
     {
-        var document = new XmlDocument() { PreserveWhitespace = true };
-        document.AppendChild( document.ImportNode( signedInfo.GetXml(), true ) );
+        var signature = (XmlElement) container.ImportNode( signedXml.GetXml(), true );
+        ( (XmlNode?) container.DocumentElement ?? container ).AppendChild( signature );
 
-        var transform = CreateCanonicalizationTransform( options.Canonicalization );
-        transform.LoadInput( document );
+        var signedInfo = (XmlElement) signature.SelectSingleNode( "ds:SignedInfo", XmlNs.CreateManager() )!;
 
-        using var output = (Stream) transform.GetOutput( typeof( Stream ) );
-
-        return CryptographicOperations.HashData( hashAlgorithm, output );
+        return ElementDigest.Compute( signedInfo, signedXml.SignedInfo!.CanonicalizationMethod, hashAlgorithm );
     }
 
 

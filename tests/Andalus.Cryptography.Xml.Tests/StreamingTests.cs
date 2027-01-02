@@ -152,6 +152,154 @@ public class StreamingTests
     }
 
 
+    /// <summary />
+    public static TheoryData<XmlCanonicalization, SignatureProfile, string> Canonicalizations()
+    {
+        var data = new TheoryData<XmlCanonicalization, SignatureProfile, string>();
+
+        string[] all =
+        [
+            Xml,
+
+            // Inclusive canonicalization of ds:SignedInfo takes these from the document element
+            "<r/>",
+            "<r xml:lang='pt' xml:space='preserve' xml:base='urn:base' a='1'><x xml:lang='en'/></r>",
+            "<r xmlns='urn:d' xmlns:ds='urn:other' xmlns:x='urn:x&amp;&quot;'><x:e/><!-- c --></r>",
+            "<d:r xmlns:d='http://www.w3.org/2000/09/xmldsig#' xmlns:xades='urn:other'/>",
+        ];
+
+        foreach ( var canonicalization in Enum.GetValues<XmlCanonicalization>() )
+        {
+            foreach ( var xml in all )
+            {
+                data.Add( canonicalization, SignatureProfile.XmlDigSig, xml );
+                data.Add( canonicalization, SignatureProfile.XadesEn319_132, xml );
+            }
+        }
+
+        return data;
+    }
+
+
+    /// <summary />
+    [Theory]
+    [MemberData( nameof( Canonicalizations ) )]
+    public async Task AnyCanonicalization( XmlCanonicalization canonicalization, SignatureProfile profile, string xml )
+    {
+        foreach ( var keyType in new[] { KeyType.EcdsaP256, KeyType.Rsa2048 } )
+        {
+            var b = _f.Get( keyType );
+            var options = Options( b, profile );
+            options.Canonicalization = canonicalization;
+
+            var signed = await SignAsync( xml, options, keyType );
+            Assert.Contains( canonicalization.ToAlgorithmUrl(), signed );
+            AssertValid( await VerifyAsync( signed, b ) );
+
+            var signature = await SignDetachedAsync( xml, options, keyType );
+            AssertValid( await VerifyDetachedAsync( xml, signature, b ) );
+
+
+            /*
+             * XmlDigSig does not follow the standard when the document element has
+             * attributes such as xml:lang; nor, for detached signatures, when it
+             * declares namespaces and canonicalization is inclusive.
+             */
+            if ( xml.Contains( "xml:" ) == true )
+                continue;
+
+            Assert.True( XmlDigSig.Verify( Load( signed ), b.Certificate ).IsValid );
+
+            if ( xml.Contains( "xmlns" ) == false || canonicalization.ToString().Contains( "Exc" ) == true )
+                Assert.True( XmlDigSig.VerifyDetached( Load( xml ), Load( signature ), b.Certificate ).IsValid );
+
+            var other = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( xml ), _cp, b.KeyReference, Sha256, new XmlDigSigOptions()
+            {
+                Profile = profile,
+                Certificate = b.Certificate,
+                Canonicalization = canonicalization,
+            }, Ct );
+            Assert.True( XmlDigSig.Verify( Load( other.OuterXml ), b.Certificate ).IsValid );
+            AssertValid( await VerifyAsync( other.OuterXml, b ) );
+        }
+    }
+
+
+    /// <summary>
+    /// The canonicalization decides which changes to namespaces matter.
+    /// </summary>
+    [Fact]
+    public async Task UnusedNamespaces()
+    {
+        var b = _f.Get( KeyType.EcdsaP256 );
+        const string xml = "<r><a/></r>";
+
+        foreach ( var (canonicalization, isValid) in new[] { (XmlCanonicalization.XmlDsigExcC14NTransform, true), (XmlCanonicalization.XmlDsigC14N11Transform, false) } )
+        {
+            var changed = ( await SignAsync( xml, new() { Canonicalization = canonicalization } ) ).Replace( "<a />", "<a xmlns:unused='urn:u' />" );
+
+            Assert.Contains( "unused", changed );
+            Assert.Equal( isValid, ( await VerifyAsync( changed, b ) ).IsValid );
+            Assert.Equal( isValid, XmlDigSig.Verify( Load( changed ), b.Certificate ).IsValid );
+        }
+    }
+
+
+    /// <summary>
+    /// Signed by Java: the signature is within several elements, which declare the same
+    /// prefixes and <c>xml</c> attributes with other values, and also signs an object
+    /// of its own.
+    /// </summary>
+    [Theory]
+    [InlineData( "JavaC14N" )]
+    [InlineData( "JavaC14NWithComments" )]
+    [InlineData( "JavaC14N11" )]
+    [InlineData( "JavaExcC14N" )]
+    [InlineData( "JavaNoTransform" )]
+    public async Task SignedByJava( string name )
+    {
+        using var certificate = X509CertificateLoader.LoadCertificate( Resource( "Java.cer" ) );
+        var signed = Encoding.UTF8.GetString( Resource( name + ".xml" ) );
+
+        AssertValid( await StreamingXmlDigSig.VerifyAsync( Stream( signed ), certificate, cancellationToken: Ct ) );
+
+        // The object, the document, and the comment, which is not signed
+        foreach ( var (from, to, isValid) in new[] { (">object<", ">other<", false), ("xml:lang=\"fr\"", "xml:lang=\"es\"", false), ("<!-- c -->", "<!-- other -->", true) } )
+        {
+            var changed = signed.Replace( from, to );
+            Assert.NotEqual( signed, changed );
+            Assert.Equal( isValid, ( await StreamingXmlDigSig.VerifyAsync( Stream( changed ), certificate, cancellationToken: Ct ) ).IsValid );
+        }
+    }
+
+
+    /// <summary>
+    /// As other software signs: inclusive, without saying so, over its own context.
+    /// </summary>
+    [Fact]
+    public async Task WithoutCanonicalizationTransform()
+    {
+        var b = _f.Get( KeyType.Rsa2048 );
+        using var key = RSA.Create( 2048 );
+        using var certificate = new CertificateRequest( "CN=Other", key, Sha256, RSASignaturePadding.Pkcs1 ).CreateSelfSigned( DateTimeOffset.UtcNow.AddDays( -1 ), DateTimeOffset.UtcNow.AddDays( 1 ) );
+
+        var doc = Load( "<r xmlns='urn:d' xmlns:x='urn:x' xml:lang='pt'><a xmlns:unused='urn:u'/></r>" );
+        var signedXml = new SignedXml( doc ) { SigningKey = key };
+        signedXml.SignedInfo!.CanonicalizationMethod = SignedXml.XmlDsigC14NTransformUrl;
+
+        var reference = new Reference( "" );
+        reference.AddTransform( new XmlDsigEnvelopedSignatureTransform() );
+        signedXml.AddReference( reference );
+        signedXml.ComputeSignature();
+        doc.DocumentElement!.AppendChild( doc.ImportNode( signedXml.GetXml(), true ) );
+
+        var result = await StreamingXmlDigSig.VerifyAsync( Stream( doc.OuterXml ), certificate, cancellationToken: Ct );
+        AssertValid( result );
+        Assert.False( ( await StreamingXmlDigSig.VerifyAsync( Stream( doc.OuterXml.Replace( "urn:u", "urn:v" ) ), certificate, cancellationToken: Ct ) ).IsValid );
+        Assert.False( ( await VerifyAsync( doc.OuterXml, b ) ).IsValid );
+    }
+
+
     /// <summary>
     /// Signing only adds the signature.
     /// </summary>
@@ -437,11 +585,9 @@ public class StreamingTests
 
         XmlDigSigOptions[] all =
         [
-            new() { Canonicalization = XmlCanonicalization.XmlDsigC14NTransform },
-            new() { Canonicalization = XmlCanonicalization.XmlDsigExcC14NWithCommentsTransform },
             new() { ReferenceTransforms = [ XPathExclusion.From( "not( ancestor-or-self::total )" ).ToTransform() ] },
             new() { ReferenceTransforms = [ new XmlDsigExcC14NTransform( false, "p" ) ] },
-            new() { Certificate = b.Certificate, Profile = SignatureProfile.XadesEn319_132, XadesCanonicalization = XmlCanonicalization.XmlDsigC14NTransform },
+            new() { ReferenceTransforms = [ new XmlDsigC14NTransform() ] },
         ];
 
         foreach ( var options in all )
@@ -533,6 +679,17 @@ public class StreamingTests
 
     /// <summary />
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+
+    /// <summary />
+    private static byte[] Resource( string name )
+    {
+        using var resx = typeof( StreamingTests ).Assembly.GetManifestResourceStream( "Andalus.Cryptography.Xml.Tests.Resources." + name )!;
+        var content = new MemoryStream();
+        resx.CopyTo( content );
+
+        return content.ToArray();
+    }
 
 
     /// <summary />

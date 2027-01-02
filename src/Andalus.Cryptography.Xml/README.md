@@ -44,9 +44,17 @@ var result = await StreamingXmlDigSig.VerifyAsync( input, trustedCertificate, si
   `signedContent` when it is not valid, or an exception is thrown.
 * **Read enveloped content from `signedContent`**, not from the document you
   verified: anyone can add elements inside a `ds:Signature`, and it stays valid.
-* **Only enveloped and detached signatures**, with exclusive canonicalization and
-  no XPath transforms. So not for UBL signatures yet: verifying any others fails,
-  and `Error` says that they are not supported.
+* **Only enveloped and detached signatures**, without XPath transforms. So not for
+  UBL signatures yet: verifying any others fails, and `Error` says that they are
+  not supported.
+* **Canonicalization**: any in `XmlCanonicalization`; exclusive by default. When
+  verifying, also none, which is the same as Canonical XML 1.0. Exclusive
+  canonicalization with a list of inclusive prefixes is not supported.
+* **Not always interchangeable with `XmlDigSig`**: `StreamingXmlDigSig` follows the
+  standard in what a signature takes from the elements around it, and .NET's
+  `SignedXml`, which `XmlDigSig` uses, does not. Each can reject the signatures of
+  the other when the document element has attributes such as `xml:lang`; or, for
+  detached signatures with inclusive canonicalization, when it declares namespaces.
 * **The input must be seekable** for enveloped signatures, since it is read twice.
   Detached signatures read it once.
 * **A trusted certificate is required** to verify.

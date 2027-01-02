@@ -13,8 +13,8 @@ namespace Andalus.Cryptography.Xml;
 /// </summary>
 /// <remarks>
 /// <para>
-/// For enveloped and detached signatures, with exclusive canonicalization, and
-/// without other transforms, such as the XPath ones in UBL signatures. Use
+/// For enveloped and detached signatures, without transforms other than
+/// canonicalization, such as the XPath ones in UBL signatures. Use
 /// <see cref="XmlDigSig" /> for any others.
 /// </para>
 /// <para>
@@ -163,7 +163,7 @@ public static class StreamingXmlDigSig
         }
 
         var checkers = collector.Signatures
-            .Select( x => StreamingSignatureChecker.Check( x, certificate, enveloped: true ) )
+            .Select( ( x, i ) => StreamingSignatureChecker.Check( x, certificate, i ) )
             .ToList();
 
 
@@ -173,11 +173,8 @@ public static class StreamingXmlDigSig
         var canBeValid = checkers.Count > 0 && checkers.All( x => x.IsValid );
         using var digests = new DigestConsumer( canBeValid == true ? signedContent : null );
 
-        for ( var i = 0; i < checkers.Count; i++ )
-        {
-            foreach ( var algorithm in checkers[ i ].Algorithms )
-                digests.Add( algorithm, i );
-        }
+        foreach ( var digest in checkers.SelectMany( x => x.Digests ) )
+            digests.Add( digest );
 
         if ( checkers.Any( x => x.IsValid ) == true )
         {
@@ -188,7 +185,7 @@ public static class StreamingXmlDigSig
                 await signedContent.FlushAsync( cancellationToken ).ConfigureAwait( false );
         }
 
-        return ToResult( checkers.Select( ( x, i ) => x.Complete( algorithm => digests.Get( algorithm, i ) ) ) );
+        return ToResult( checkers.Select( x => x.Complete( digests ) ) );
     }
 
 
@@ -228,16 +225,16 @@ public static class StreamingXmlDigSig
         if ( collector.IsSignatureDocument == false )
             return ToResult( [] );
 
-        var checker = StreamingSignatureChecker.Check( collector.Signatures[ 0 ], certificate, enveloped: false );
+        var checker = StreamingSignatureChecker.Check( collector.Signatures[ 0 ], certificate, index: null );
         using var digests = new DigestConsumer();
 
-        foreach ( var algorithm in checker.Algorithms )
-            digests.Add( algorithm );
+        foreach ( var digest in checker.Digests )
+            digests.Add( digest );
 
         if ( checker.IsValid == true )
             await digests.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
 
-        return ToResult( [ checker.Complete( algorithm => digests.Get( algorithm ) ) ] );
+        return ToResult( [ checker.Complete( digests ) ] );
     }
 
 
@@ -266,7 +263,7 @@ public static class StreamingXmlDigSig
             PropertiesId = options.PropertiesId,
             Certificate = options.Certificate,
             AddKeyInfo = options.AddKeyInfo,
-            Canonicalization = XmlCanonicalization.XmlDsigExcC14NTransform,
+            Canonicalization = options.Canonicalization,
         };
 
 
@@ -293,11 +290,14 @@ public static class StreamingXmlDigSig
          * 
          */
         using var digests = new DigestConsumer() { ReservedId = isXades == true ? options.PropertiesId : null };
-        digests.Add( hashAlgorithm );
+        var digest = new DocumentDigest( hashAlgorithm, options.Canonicalization
+            is not ( XmlCanonicalization.XmlDsigExcC14NTransform or XmlCanonicalization.XmlDsigExcC14NWithCommentsTransform ) );
+        digests.Add( digest );
         await digests.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
 
+        var container = enveloped == true ? digests.Container! : new XmlDocument() { PreserveWhitespace = true };
         var signature = await XmlDigSig.ComputeSignatureAsync(
-            signedXml, provider, key, hashAlgorithm, signatureOptions, cancellationToken, digests.Get( hashAlgorithm ) ).ConfigureAwait( false );
+            signedXml, provider, key, hashAlgorithm, signatureOptions, cancellationToken, (digests.Get( digest ), container) ).ConfigureAwait( false );
 
         return signature.OuterXml;
     }

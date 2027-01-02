@@ -3,8 +3,7 @@
 namespace Andalus.Cryptography.Xml;
 
 /// <summary>
-/// Options for <see cref="StreamingXmlDigSig" />. Canonicalization is always
-/// <see cref="XmlCanonicalization.XmlDsigExcC14NTransform" />.
+/// Options for <see cref="StreamingXmlDigSig" />.
 /// </summary>
 public class StreamingXmlDigSigOptions
 {
@@ -16,6 +15,12 @@ public class StreamingXmlDigSigOptions
     /// have. When <c>null</c>, a new one for each signature.
     /// </summary>
     public string? PropertiesId { get; set; }
+
+    /// <summary>
+    /// Canonicalization of the document, and of <c>ds:SignedInfo</c>. Comments of the
+    /// document are never signed, not even by those which keep them.
+    /// </summary>
+    public XmlCanonicalization Canonicalization { get; set; } = XmlCanonicalization.XmlDsigExcC14NTransform;
 
     /// <summary>
     /// Signing certificate: required for XAdES, and to add key info.
