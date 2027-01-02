@@ -49,13 +49,14 @@ internal sealed class StreamingSignatureChecker
     /// Position of an enveloped signature among those in the document; <c>null</c> for
     /// a detached one.
     /// </param>
-    public static StreamingSignatureChecker Check( XmlElement signatureElement, X509Certificate2 certificate, int? index )
+    /// <param name="allowed">XPath transforms which the signature can have.</param>
+    public static StreamingSignatureChecker Check( XmlElement signatureElement, X509Certificate2 certificate, int? index, XPathAllowList allowed )
     {
         var checker = new StreamingSignatureChecker( signatureElement, index );
 
         try
         {
-            checker._error = checker.CheckCore( signatureElement, certificate );
+            checker._error = checker.CheckCore( signatureElement, certificate, allowed );
         }
         catch ( Exception ex ) when ( XmlDigSig.IsMalformedSignature( ex ) == true )
         {
@@ -88,7 +89,7 @@ internal sealed class StreamingSignatureChecker
     /// <summary>
     /// Sets <see cref="_isValid" />, and returns why it is not, when known.
     /// </summary>
-    private string? CheckCore( XmlElement signatureElement, X509Certificate2 certificate )
+    private string? CheckCore( XmlElement signatureElement, X509Certificate2 certificate, XPathAllowList allowed )
     {
         var document = signatureElement.OwnerDocument;
         var signedXml = new AndalusSignedXml( document ) { SignatureFormatValidator = ReferenceChecker.IsValidFormat };
@@ -104,6 +105,9 @@ internal sealed class StreamingSignatureChecker
         if ( method!.ChildNodes.OfType<XmlElement>().Any() == true )
             return NotSupported( "a canonicalization method with parameters" );
 
+        if ( allowed.Check( signedXml ) is { } notAllowed )
+            return notAllowed;
+
 
         /*
          * Every reference must be known to be digested in the same way as here.
@@ -112,25 +116,21 @@ internal sealed class StreamingSignatureChecker
 
         foreach ( var reference in references )
         {
-            var transforms = Transforms( reference.TransformChain ).ToList();
-            var isDocument = reference.Uri == "";
-
-            if ( isDocument == false && ( reference.Uri is not { Length: > 1 } uri || uri[ 0 ] != '#' || uri.Contains( '(' ) == true ) )
-                return NotSupported( $"a reference to '{reference.Uri}'" );
-
-            if ( isDocument == true && _index != null )
+            if ( reference.Uri == "" )
             {
-                if ( transforms.FirstOrDefault()?.Algorithm != SignedXml.XmlDsigEnvelopedSignatureTransformUrl )
-                    return NotSupported( "a document reference without the enveloped signature transform" );
+                if ( DocumentTransforms.Parse( reference, isEnveloped: _index != null, out var unsupported ) is not { } transforms )
+                    return NotSupported( unsupported );
 
-                transforms.RemoveAt( 0 );
+                var digest = new DocumentDigest( ToHashAlgorithm( reference.DigestMethod ), transforms.IsInclusive, _index, transforms.Exclusions );
+                _expected.Add( (digest, reference.DigestValue ?? []) );
+                continue;
             }
 
-            if ( IsInclusive( transforms ) is not { } isInclusive )
-                return NotSupported( $"the transforms of the reference to '{reference.Uri}'" );
+            if ( reference.Uri is not { Length: > 1 } uri || uri[ 0 ] != '#' || uri.Contains( '(' ) == true )
+                return NotSupported( $"a reference to '{reference.Uri}'" );
 
-            if ( isDocument == true )
-                _expected.Add( (new DocumentDigest( ToHashAlgorithm( reference.DigestMethod ), isInclusive, _index ), reference.DigestValue ?? []) );
+            if ( DocumentTransforms.ParseCanonicalization( reference ) == null )
+                return NotSupported( $"the transforms of the reference to '{reference.Uri}'" );
         }
 
         if ( _expected.Count == 0 )
@@ -148,7 +148,7 @@ internal sealed class StreamingSignatureChecker
         foreach ( var reference in references.Where( x => x.Uri != "" ) )
         {
             // Comments are left out of these, whatever the canonicalization
-            var canonicalization = IsInclusive( Transforms( reference.TransformChain ).ToList() ) == false
+            var canonicalization = DocumentTransforms.ParseCanonicalization( reference ) == false
                 ? SignedXml.XmlDsigExcC14NTransformUrl
                 : reference.TransformChain.Count > 0 && reference.TransformChain[ 0 ] is XmlDsigC14N11Transform or XmlDsigC14N11WithCommentsTransform
                     ? XmlDsigC14N11Transform.AlgorithmUri
@@ -167,48 +167,6 @@ internal sealed class StreamingSignatureChecker
         _isValid = error == null;
 
         return error;
-    }
-
-
-    /// <summary>
-    /// Whether the canonicalization of a reference is inclusive, from its transforms:
-    /// <c>null</c> when there is any other one.
-    /// </summary>
-    private static bool? IsInclusive( List<Transform> transforms )
-    {
-        // What a reference has by default
-        if ( transforms.Count == 0 )
-            return true;
-
-        if ( transforms.Count > 1 )
-            return null;
-
-
-        /*
-         * With comments or without is the same: a reference such as "" leaves them
-         * out before its transforms.
-         */
-        return transforms[ 0 ].Algorithm switch
-        {
-            SignedXml.XmlDsigC14NTransformUrl
-                or SignedXml.XmlDsigC14NWithCommentsTransformUrl
-                or XmlDsigC14N11Transform.AlgorithmUri
-                or XmlDsigC14N11WithCommentsTransform.AlgorithmUri => true,
-
-            SignedXml.XmlDsigExcC14NTransformUrl
-                or SignedXml.XmlDsigExcC14NWithCommentsTransformUrl when HasPrefixList( transforms[ 0 ] ) == false => false,
-
-            _ => null,
-        };
-    }
-
-
-    /// <summary>
-    /// Whether exclusive canonicalization treats some prefixes as the inclusive one does.
-    /// </summary>
-    private static bool HasPrefixList( Transform transform )
-    {
-        return transform is not XmlDsigExcC14NTransform exclusive || string.IsNullOrEmpty( exclusive.InclusiveNamespacesPrefixList ) == false;
     }
 
 
@@ -255,11 +213,4 @@ internal sealed class StreamingSignatureChecker
         _ => throw new CryptographicException( NotSupported( $"the digest method '{digestMethod}'" ) ),
     };
 
-
-    /// <summary />
-    private static IEnumerable<Transform> Transforms( TransformChain chain )
-    {
-        for ( var i = 0; i < chain.Count; i++ )
-            yield return chain[ i ];
-    }
 }

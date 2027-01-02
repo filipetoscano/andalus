@@ -16,6 +16,10 @@ public class FirstChildPlacement : IEnvelopedSignaturePlacement
 
 
     /// <inheritdoc />
+    public PlacementNeeds GetNeeds( XmlQualifiedName child ) => PlacementNeeds.None;
+
+
+    /// <inheritdoc />
     public void PlaceSignature( XmlDocument document, XmlElement signature )
     {
         if ( signature.OwnerDocument != document )

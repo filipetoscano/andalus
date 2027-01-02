@@ -59,7 +59,7 @@ internal static class ElementDigest
     /// Namespaces by prefix, of which the closest counts: also those which elements
     /// created in memory are in without declaring them, as they will be when written.
     /// </summary>
-    private static Dictionary<string, string> GetNamespacesInScope( XmlElement element )
+    internal static Dictionary<string, string> GetNamespacesInScope( XmlElement element )
     {
         var namespaces = new Dictionary<string, string>();
 

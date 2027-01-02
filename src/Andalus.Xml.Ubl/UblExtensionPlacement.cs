@@ -27,6 +27,15 @@ public class UblExtensionPlacement : IEnvelopedSignaturePlacement
     }
 
 
+    /// <inheritdoc />
+    public PlacementNeeds GetNeeds( XmlQualifiedName child ) => (child.Name, child.Namespace) switch
+    {
+        ("UBLExtensions", UblNs.ExtensionUrn ) => PlacementNeeds.Content,
+        ("AccountingSupplierParty", UblNs.AggregateUrn ) => PlacementNeeds.Element,
+        _ => PlacementNeeds.None,
+    };
+
+
     /// <summary>
     /// The XPath transforms in signatures with these roles, to allow them when
     /// verifying: see <see cref="XmlDigSig.Verify" />.

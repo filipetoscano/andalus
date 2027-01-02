@@ -1,6 +1,8 @@
 ﻿using Andalus.Cryptography.Xml.Internals;
+using Andalus.Cryptography.Xml.Placements;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography.Xml;
 using System.Text;
 using System.Xml;
 
@@ -13,8 +15,9 @@ namespace Andalus.Cryptography.Xml;
 /// </summary>
 /// <remarks>
 /// <para>
-/// For enveloped and detached signatures, without transforms other than
-/// canonicalization, such as the XPath ones in UBL signatures. Use
+/// For enveloped and detached signatures, with no transforms other than
+/// canonicalization, and the XPath ones which leave out elements, as in UBL
+/// signatures: see <see cref="StreamingXmlDigSigOptions.XPathExclusions" />. Use
 /// <see cref="XmlDigSig" /> for any others.
 /// </para>
 /// <para>
@@ -31,15 +34,16 @@ namespace Andalus.Cryptography.Xml;
 public static class StreamingXmlDigSig
 {
     /// <summary>
-    /// Signs a document, and writes it with the signature as the first child of its
-    /// document element.
+    /// Signs a document, and writes it with the signature: as the first child of its
+    /// document element, unless <see cref="StreamingXmlDigSigOptions.EnvelopedSignaturePlacement" />
+    /// puts it somewhere else.
     /// </summary>
     /// <remarks>
     /// The document is written in UTF-8. Its content does not change, but how it is
     /// written can, such as the quotes of attributes. When this fails, part of it may
     /// already have been written.
     /// </remarks>
-    /// <param name="input">Document to sign. Must be seekable, since it is read twice.</param>
+    /// <param name="input">Document to sign. Must be seekable, since it is read more than once.</param>
     /// <param name="output">Where to write the signed document to. Not the same as <paramref name="input" />.</param>
     /// <param name="provider">Provider which holds the key.</param>
     /// <param name="key">Signing key.</param>
@@ -49,6 +53,10 @@ public static class StreamingXmlDigSig
     /// <exception cref="ArgumentException">
     /// The input is not seekable, or an element of it has the id in
     /// <see cref="StreamingXmlDigSigOptions.PropertiesId" />.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// An XPath transform cannot be evaluated while reading, or the placement does not
+    /// only add to the document.
     /// </exception>
     /// <exception cref="XmlException">The document is not well-formed, or has a DTD.</exception>
     public static async Task SignEnvelopedAsync(
@@ -68,10 +76,10 @@ public static class StreamingXmlDigSig
             throw new ArgumentException( "The output must not be the input: it is written while the input is read.", nameof( output ) );
 
         var start = input.Position;
-        var signature = await CreateSignatureAsync( input, provider, key, hashAlgorithm, options, enveloped: true, cancellationToken ).ConfigureAwait( false );
+        var (signature, insertions) = await CreateSignatureAsync( input, provider, key, hashAlgorithm, options, enveloped: true, cancellationToken ).ConfigureAwait( false );
 
         input.Position = start;
-        using var placer = new SignaturePlacer( output, signature );
+        using var placer = new SignaturePlacer( output, signature ) { Insertions = insertions };
         await placer.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
         await output.FlushAsync( cancellationToken ).ConfigureAwait( false );
     }
@@ -90,6 +98,9 @@ public static class StreamingXmlDigSig
     /// <exception cref="ArgumentException">
     /// An element of the document has the id in <see cref="StreamingXmlDigSigOptions.PropertiesId" />.
     /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// An XPath transform cannot be evaluated while reading.
+    /// </exception>
     /// <exception cref="XmlException">The document is not well-formed, or has a DTD.</exception>
     public static async Task SignDetachedAsync(
         Stream input,
@@ -103,7 +114,7 @@ public static class StreamingXmlDigSig
         ArgumentNullException.ThrowIfNull( input );
         ArgumentNullException.ThrowIfNull( output );
 
-        var signature = await CreateSignatureAsync( input, provider, key, hashAlgorithm, options, enveloped: false, cancellationToken ).ConfigureAwait( false );
+        var (signature, _) = await CreateSignatureAsync( input, provider, key, hashAlgorithm, options, enveloped: false, cancellationToken ).ConfigureAwait( false );
 
         await output.WriteAsync( Encoding.UTF8.GetBytes( signature ), cancellationToken ).ConfigureAwait( false );
         await output.FlushAsync( cancellationToken ).ConfigureAwait( false );
@@ -129,8 +140,13 @@ public static class StreamingXmlDigSig
     /// <param name="certificate">Trusted certificate, which all signatures must be from.</param>
     /// <param name="signedContent">
     /// When given, the content which was signed is written here, without the
-    /// signatures, and in canonical form: in UTF-8, and without comments. It must be
-    /// discarded if the result is not valid, or an exception is thrown.
+    /// signatures, nor what any of them leaves out, and in canonical form: in UTF-8, and
+    /// without comments. It must be discarded if the result is not valid, or an
+    /// exception is thrown.
+    /// </param>
+    /// <param name="allowedXPaths">
+    /// XPath transforms which signatures can have: each leaves content out, which
+    /// anyone can then change. A signature with any other one is not valid.
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="ArgumentException">The input is not seekable.</exception>
@@ -139,11 +155,14 @@ public static class StreamingXmlDigSig
         Stream input,
         X509Certificate2 certificate,
         Stream? signedContent = null,
+        IEnumerable<XPathExclusion>? allowedXPaths = null,
         CancellationToken cancellationToken = default )
     {
         ArgumentNullException.ThrowIfNull( input );
         ArgumentNullException.ThrowIfNull( certificate );
         CheckSeekable( input );
+
+        var allowed = new XPathAllowList( allowedXPaths );
 
 
         /*
@@ -159,11 +178,11 @@ public static class StreamingXmlDigSig
         }
         catch ( CryptographicException ex )
         {
-            return new StreamingVerifyResult() { HasSignatures = true, IsValid = false, Signatures = [], Error = ex.Message };
+            return ToResult( ex );
         }
 
         var checkers = collector.Signatures
-            .Select( ( x, i ) => StreamingSignatureChecker.Check( x, certificate, i ) )
+            .Select( ( x, i ) => StreamingSignatureChecker.Check( x, certificate, i, allowed ) )
             .ToList();
 
 
@@ -179,7 +198,15 @@ public static class StreamingXmlDigSig
         if ( checkers.Any( x => x.IsValid ) == true )
         {
             input.Position = start;
-            await digests.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
+
+            try
+            {
+                await digests.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
+            }
+            catch ( CryptographicException ex )
+            {
+                return ToResult( ex );
+            }
 
             if ( canBeValid == true && signedContent != null )
                 await signedContent.FlushAsync( cancellationToken ).ConfigureAwait( false );
@@ -194,23 +221,30 @@ public static class StreamingXmlDigSig
     /// </summary>
     /// <remarks>
     /// Do not use anything from the document before this says that it is valid: that
-    /// is only known once all of it is read. Comments are not signed.
+    /// is only known once all of it is read. Comments are not signed, nor is what the
+    /// XPath transforms in <paramref name="allowedXPaths" /> leave out.
     /// </remarks>
     /// <param name="input">Document which was signed, which is read once.</param>
     /// <param name="signature">Document whose document element is the signature.</param>
     /// <param name="certificate">Trusted certificate, which the signature must be from.</param>
+    /// <param name="allowedXPaths">
+    /// XPath transforms which signatures can have: each leaves content out, which
+    /// anyone can then change. A signature with any other one is not valid.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="XmlException">Either document is not well-formed, or has a DTD.</exception>
     public static async Task<StreamingVerifyResult> VerifyDetachedAsync(
         Stream input,
         Stream signature,
         X509Certificate2 certificate,
+        IEnumerable<XPathExclusion>? allowedXPaths = null,
         CancellationToken cancellationToken = default )
     {
         ArgumentNullException.ThrowIfNull( input );
         ArgumentNullException.ThrowIfNull( signature );
         ArgumentNullException.ThrowIfNull( certificate );
 
+        var allowed = new XPathAllowList( allowedXPaths );
         var collector = new SignatureCollector();
 
         try
@@ -219,30 +253,39 @@ public static class StreamingXmlDigSig
         }
         catch ( CryptographicException ex )
         {
-            return new StreamingVerifyResult() { HasSignatures = true, IsValid = false, Signatures = [], Error = ex.Message };
+            return ToResult( ex );
         }
 
         if ( collector.IsSignatureDocument == false )
             return ToResult( [] );
 
-        var checker = StreamingSignatureChecker.Check( collector.Signatures[ 0 ], certificate, index: null );
+        var checker = StreamingSignatureChecker.Check( collector.Signatures[ 0 ], certificate, index: null, allowed );
         using var digests = new DigestConsumer();
 
         foreach ( var digest in checker.Digests )
             digests.Add( digest );
 
         if ( checker.IsValid == true )
-            await digests.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
+        {
+            try
+            {
+                await digests.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
+            }
+            catch ( CryptographicException ex )
+            {
+                return ToResult( ex );
+            }
+        }
 
         return ToResult( [ checker.Complete( digests ) ] );
     }
 
 
     /// <summary>
-    /// The signature, as XML. <see cref="XmlDigSig" /> makes it, over an empty document:
-    /// only the digest of the document is computed here.
+    /// The signature, as XML, and where it goes when enveloped. <see cref="XmlDigSig" />
+    /// makes it, over an empty document: only the digest of the document is computed here.
     /// </summary>
-    private static async Task<string> CreateSignatureAsync(
+    private static async Task<(string Signature, Insertions? Insertions)> CreateSignatureAsync(
         Stream input,
         ICryptoProvider provider,
         KeyReference key,
@@ -264,6 +307,8 @@ public static class StreamingXmlDigSig
             Certificate = options.Certificate,
             AddKeyInfo = options.AddKeyInfo,
             Canonicalization = options.Canonicalization,
+            EnvelopedSignaturePlacement = options.EnvelopedSignaturePlacement,
+            ReferenceTransforms = options.XPathExclusions?.Select( x => (Transform) x.ToTransform() ).ToList(),
         };
 
 
@@ -280,7 +325,11 @@ public static class StreamingXmlDigSig
         empty.AppendChild( empty.CreateElement( "empty" ) );
 
         var signedXml = new AndalusSignedXml( empty );
-        signedXml.AddReference( XmlDigSig.CreateReference( "", signatureOptions, enveloped ) );
+        var reference = XmlDigSig.CreateReference( "", signatureOptions, enveloped );
+        signedXml.AddReference( reference );
+
+        var transforms = DocumentTransforms.Parse( reference, enveloped, out var unsupported )
+            ?? throw new NotSupportedException( $"The signature would have {unsupported}, which is not supported when streaming: use XmlDigSig." );
 
         if ( isXades == true )
             XmlDigSig.AddXadesReference( signedXml, hashAlgorithm, signatureOptions );
@@ -289,9 +338,16 @@ public static class StreamingXmlDigSig
         /*
          * 
          */
-        using var digests = new DigestConsumer() { ReservedId = isXades == true ? options.PropertiesId : null };
-        var digest = new DocumentDigest( hashAlgorithm, options.Canonicalization
-            is not ( XmlCanonicalization.XmlDsigExcC14NTransform or XmlCanonicalization.XmlDsigExcC14NWithCommentsTransform ) );
+        var insertions = enveloped == true
+            ? await PlaceAsync( input, options.EnvelopedSignaturePlacement, cancellationToken ).ConfigureAwait( false )
+            : null;
+
+
+        /*
+         * 
+         */
+        using var digests = new DigestConsumer() { ReservedId = isXades == true ? options.PropertiesId : null, Insertions = insertions };
+        var digest = new DocumentDigest( hashAlgorithm, transforms.IsInclusive, Exclusions: transforms.Exclusions );
         digests.Add( digest );
         await digests.ReadAsync( input, cancellationToken ).ConfigureAwait( false );
 
@@ -299,7 +355,36 @@ public static class StreamingXmlDigSig
         var signature = await XmlDigSig.ComputeSignatureAsync(
             signedXml, provider, key, hashAlgorithm, signatureOptions, cancellationToken, (digests.Get( digest ), container) ).ConfigureAwait( false );
 
-        return signature.OuterXml;
+        return (signature.OuterXml, insertions);
+    }
+
+
+    /// <summary>
+    /// What the placement adds to the document, and where. Leaves the stream where it was.
+    /// </summary>
+    private static async Task<Insertions> PlaceAsync( Stream input, IEnvelopedSignaturePlacement? placement, CancellationToken cancellationToken )
+    {
+        // There is no need to read the document for these: others can derive from them
+        if ( placement == null || placement.GetType() == typeof( FirstChildPlacement ) )
+            return Insertions.First;
+
+        if ( placement.GetType() == typeof( LastChildPlacement ) )
+            return Insertions.Last;
+
+        var start = input.Position;
+        var insertions = await PlacementSkeleton.PlaceAsync( input, placement, cancellationToken ).ConfigureAwait( false );
+        input.Position = start;
+
+        return insertions;
+    }
+
+
+    /// <summary>
+    /// For a document which has more than the limits allow.
+    /// </summary>
+    private static StreamingVerifyResult ToResult( CryptographicException exception )
+    {
+        return new StreamingVerifyResult() { HasSignatures = true, IsValid = false, Signatures = [], Error = exception.Message };
     }
 
 

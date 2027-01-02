@@ -13,6 +13,18 @@ internal abstract class XmlStreamConsumer
     internal const int ChunkSize = 8 * 1024;
 
 
+    /// <summary>
+    /// What is received as if the document had it.
+    /// </summary>
+    public Insertions? Insertions { get; init; }
+
+    /// <summary>
+    /// Position of the current node in the document, where the start and end of each
+    /// element count as one each, also of empty ones. Without insertions.
+    /// </summary>
+    protected long Node { get; private set; }
+
+
     /// <summary />
     /// <param name="reader">
     /// Reader, at the element. It can be moved to its attributes, and must then be
@@ -55,6 +67,14 @@ internal abstract class XmlStreamConsumer
     }
 
     /// <summary>
+    /// Where the signature is added, when there are <see cref="Insertions" />.
+    /// </summary>
+    /// <param name="namespaces">Namespaces there, by prefix.</param>
+    protected virtual void Signature( IDictionary<string, string> namespaces )
+    {
+    }
+
+    /// <summary>
     /// Whether there is enough output to call <see cref="FlushAsync" />.
     /// </summary>
     protected virtual bool MustFlush => false;
@@ -83,27 +103,67 @@ internal abstract class XmlStreamConsumer
             XmlResolver = null,
         } );
 
-        var buffer = new char[ ChunkSize ];
-
         cancellationToken.ThrowIfCancellationRequested();
 
+        await ReadNodesAsync( reader, new char[ ChunkSize ], fragment: null, cancellationToken ).ConfigureAwait( false );
+        await FlushAsync( cancellationToken ).ConfigureAwait( false );
+    }
+
+
+    /// <summary />
+    /// <param name="reader">Reader of the document, or of a fragment.</param>
+    /// <param name="buffer">For text.</param>
+    /// <param name="fragment">Fragment, when it is one: the element around it is left out.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    private async Task ReadNodesAsync( XmlReader reader, char[] buffer, Insertions.Fragment? fragment, CancellationToken cancellationToken )
+    {
         while ( await reader.ReadAsync().ConfigureAwait( false ) == true )
         {
+            if ( fragment == null )
+                await InsertAsync( buffer, cancellationToken ).ConfigureAwait( false );
+
+            else if ( reader.Depth == 0 )
+                continue;
+
             switch ( reader.NodeType )
             {
                 case XmlNodeType.Element:
-                    var depth = reader.Depth;
+                    if ( fragment != null && reader.Prefix == this.Insertions!.SignaturePrefix )
+                    {
+                        Signature( this.Insertions.GetNamespaces( reader ) );
+                        break;
+                    }
+
+                    var depth = fragment == null ? reader.Depth : fragment.Depth + reader.Depth - 1;
                     var isEmpty = reader.IsEmptyElement;
 
                     StartElement( reader, depth );
 
-                    if ( isEmpty == true )
-                        EndElement( depth, isEmpty );
+                    if ( depth == 0 && this.Insertions?.IsFirst == true )
+                        Signature( this.Insertions.GetNamespaces( reader ) );
 
+                    if ( isEmpty == false )
+                        break;
+
+                    if ( fragment == null )
+                    {
+                        this.Node++;
+                        await InsertAsync( buffer, cancellationToken ).ConfigureAwait( false );
+                    }
+
+                    if ( depth == 0 && this.Insertions?.IsLast == true )
+                        Signature( this.Insertions.GetNamespaces( reader ) );
+
+                    EndElement( depth, isEmpty );
                     break;
 
                 case XmlNodeType.EndElement:
-                    EndElement( reader.Depth, isEmpty: false );
+                    var endDepth = fragment == null ? reader.Depth : fragment.Depth + reader.Depth - 1;
+
+                    if ( endDepth == 0 && this.Insertions?.IsLast == true )
+                        Signature( this.Insertions.GetNamespaces( reader ) );
+
+                    EndElement( endDepth, isEmpty: false );
                     break;
 
                 case XmlNodeType.Text:
@@ -134,14 +194,31 @@ internal abstract class XmlStreamConsumer
                     throw new XmlException( $"Unexpected {reader.NodeType} in the document." );
             }
 
+            if ( fragment == null )
+                this.Node++;
+
             if ( MustFlush == true )
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await FlushAsync( cancellationToken ).ConfigureAwait( false );
             }
         }
+    }
 
-        await FlushAsync( cancellationToken ).ConfigureAwait( false );
+
+    /// <summary>
+    /// Reads what is added before the current node, if anything.
+    /// </summary>
+    private async ValueTask InsertAsync( char[] buffer, CancellationToken cancellationToken )
+    {
+        if ( this.Insertions == null || this.Insertions.Fragments.TryGetValue( this.Node, out var fragments ) == false )
+            return;
+
+        foreach ( var fragment in fragments )
+        {
+            using var reader = XmlReader.Create( new StringReader( fragment.Xml ), new XmlReaderSettings() { Async = true } );
+            await ReadNodesAsync( reader, buffer, fragment, cancellationToken ).ConfigureAwait( false );
+        }
     }
 
 

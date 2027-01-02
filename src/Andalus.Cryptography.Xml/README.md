@@ -44,9 +44,22 @@ var result = await StreamingXmlDigSig.VerifyAsync( input, trustedCertificate, si
   `signedContent` when it is not valid, or an exception is thrown.
 * **Read enveloped content from `signedContent`**, not from the document you
   verified: anyone can add elements inside a `ds:Signature`, and it stays valid.
-* **Only enveloped and detached signatures**, without XPath transforms. So not for
-  UBL signatures yet: verifying any others fails, and `Error` says that they are
-  not supported.
+* **Only enveloped and detached signatures**: verifying any others fails, and
+  `Error` says that they are not supported.
+* **XPath transforms**: only those which leave out elements by name, and optionally
+  by the value of a child or descendant, with `=` or `!=`. Sign with them in
+  `StreamingXmlDigSigOptions.XPathExclusions`, and allow them with `allowedXPaths`
+  when verifying. These include the ones in UBL signatures.
+
+  ```text
+  not( ancestor-or-self::p:E )
+  not( ancestor-or-self::p:E[ q:Child != 'value' ] )
+  not( ancestor-or-self::p:E[ .//q:Descendant != 'value' ] )
+  ```
+* **Where the signature goes**: `EnvelopedSignaturePlacement`, as in `XmlDigSig`, but
+  the placement can only add to the document. It is given an `XmlDocument` with only
+  the parts it asks for in `IEnvelopedSignaturePlacement.GetNeeds`. **A placement of
+  your own which does not implement it gets the whole document**, in memory.
 * **Canonicalization**: any in `XmlCanonicalization`; exclusive by default. When
   verifying, also none, which is the same as Canonical XML 1.0. Exclusive
   canonicalization with a list of inclusive prefixes is not supported.
@@ -55,7 +68,8 @@ var result = await StreamingXmlDigSig.VerifyAsync( input, trustedCertificate, si
   `SignedXml`, which `XmlDigSig` uses, does not. Each can reject the signatures of
   the other when the document element has attributes such as `xml:lang`; or, for
   detached signatures with inclusive canonicalization, when it declares namespaces.
-* **The input must be seekable** for enveloped signatures, since it is read twice.
+* **The input must be seekable** for enveloped signatures, since it is read twice,
+  or three times to sign with a placement other than the first or last child.
   Detached signatures read it once.
 * **A trusted certificate is required** to verify.
 * **Carriage returns** written as `&#13;` in text are signed as the standard says.

@@ -3,8 +3,7 @@
 namespace Andalus.Cryptography.Xml.Internals;
 
 /// <summary>
-/// Copies a document, in UTF-8, with a signature as the first child of the document
-/// element.
+/// Copies a document, in UTF-8, with a signature, and what its placement adds.
 /// </summary>
 internal sealed class SignaturePlacer : NodeWriter, IDisposable
 {
@@ -54,9 +53,12 @@ internal sealed class SignaturePlacer : NodeWriter, IDisposable
         if ( depth == 0 )
         {
             _isInRoot = true;
-            this.Writer.WriteRaw( _signature );
         }
     }
+
+
+    /// <inheritdoc />
+    protected override void Signature( IDictionary<string, string> namespaces ) => this.Writer.WriteRaw( _signature );
 
 
     /// <inheritdoc />

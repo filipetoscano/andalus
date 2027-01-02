@@ -2,6 +2,8 @@
 using Andalus.Cryptography.Xml;
 using Microsoft.Extensions.DependencyInjection;
 using System.Security.Cryptography;
+using System.Text;
+using System.Xml;
 
 namespace Andalus.Xml.Ubl.Tests;
 
@@ -281,5 +283,91 @@ public class UblSignature
         bool isValid = XmlDigSig.VerifyAll( signed3, Allowed );
 
         Assert.True( isValid );
+    }
+
+
+    /// <summary>
+    /// Several roles, each signed by either class, and verified by both after each one.
+    /// </summary>
+    [Theory]
+    [InlineData( true, true, true )]
+    [InlineData( false, true, false )]
+    [InlineData( true, false, true )]
+    public async Task Streaming( params bool[] isStreaming )
+    {
+        string[] roles = [ "Issuer", "Buyer", "Other" ];
+        var b = _f.Get( KeyType.EcdsaP256 );
+        var xml = _f.Load( "MicroDocument.xml" ).OuterXml;
+        var ct = TestContext.Current.CancellationToken;
+
+        for ( var i = 0; i < roles.Length; i++ )
+        {
+            var placement = new UblExtensionPlacement( roles[ i ], i == 1 ? null : "9123456" );
+
+            if ( isStreaming[ i ] == true )
+            {
+                var output = new MemoryStream();
+                await StreamingXmlDigSig.SignEnvelopedAsync( Stream( xml ), output, _cp, b.KeyReference, HashAlgorithmName.SHA256, new()
+                {
+                    Profile = SignatureProfile.XadesEn319_132,
+                    EnvelopedSignaturePlacement = placement,
+                    Certificate = b.Certificate,
+                }, ct );
+
+                xml = Encoding.UTF8.GetString( output.ToArray() );
+            }
+            else
+            {
+                var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( xml ), _cp, b.KeyReference, HashAlgorithmName.SHA256, new()
+                {
+                    Profile = SignatureProfile.XadesEn319_132,
+                    EnvelopedSignaturePlacement = placement,
+                    Certificate = b.Certificate,
+                }, ct );
+
+                xml = signed.OuterXml;
+            }
+
+
+            /*
+             * 
+             */
+            var content = new MemoryStream();
+            var result = await StreamingXmlDigSig.VerifyAsync( Stream( xml ), b.Certificate, content, Allowed, ct );
+
+            Assert.True( result.IsValid, result.Signatures.FirstOrDefault( x => x.Error != null )?.Error );
+            Assert.Equal( i + 1, result.Signatures.Count );
+            Assert.True( XmlDigSig.Verify( Load( xml ), b.Certificate, Allowed ).IsValid );
+            Assert.Contains( "Testing", Encoding.UTF8.GetString( content.ToArray() ) );
+
+            // All but the document itself is only signed by one, when there are several
+            Assert.Equal( i == 0, Encoding.UTF8.GetString( content.ToArray() ).Contains( "cac:Signature", StringComparison.Ordinal ) );
+
+            Assert.False( ( await StreamingXmlDigSig.VerifyAsync( Stream( xml.Replace( "Testing", "Other" ) ), b.Certificate, null, Allowed, ct ) ).IsValid );
+            Assert.False( ( await StreamingXmlDigSig.VerifyAsync( Stream( xml ), b.Certificate, null, UblExtensionPlacement.GetXPathExclusions( "Unknown" ), ct ) ).IsValid );
+        }
+
+
+        /*
+         * In the places which UBL has for them
+         */
+        var root = Load( xml ).DocumentElement!;
+        Assert.Equal( "UBLExtensions", root.FirstChild!.LocalName );
+        Assert.Equal( 3, root.FirstChild.ChildNodes.Count );
+        Assert.Equal( 3, root.ChildNodes.OfType<XmlElement>().TakeWhile( x => x.LocalName != "AccountingSupplierParty" ).Count( x => x.LocalName == "Signature" ) );
+    }
+
+
+    /// <summary />
+    private static MemoryStream Stream( string xml ) => new( Encoding.UTF8.GetBytes( xml ) );
+
+
+    /// <summary />
+    private static XmlDocument Load( string xml )
+    {
+        var doc = new XmlDocument() { PreserveWhitespace = true };
+        doc.LoadXml( xml );
+
+        return doc;
     }
 }

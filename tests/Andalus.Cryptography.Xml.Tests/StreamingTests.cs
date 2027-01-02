@@ -398,12 +398,12 @@ public class StreamingTests
         Assert.True( input.CanRead );
 
         var content = new AsyncOnlyStream( [], canSeek: false );
-        AssertValid( await StreamingXmlDigSig.VerifyAsync( new AsyncOnlyStream( output.ToArray(), canSeek: true ), b.Certificate, content, Ct ) );
+        AssertValid( await StreamingXmlDigSig.VerifyAsync( new AsyncOnlyStream( output.ToArray(), canSeek: true ), b.Certificate, content, cancellationToken: Ct ) );
         Assert.Equal( xml, Encoding.UTF8.GetString( content.ToArray() ) );
 
         var signature = new AsyncOnlyStream( [], canSeek: false );
         await StreamingXmlDigSig.SignDetachedAsync( new AsyncOnlyStream( Encoding.UTF8.GetBytes( xml ), canSeek: false ), signature, _cp, b.KeyReference, Sha256, cancellationToken: Ct );
-        AssertValid( await StreamingXmlDigSig.VerifyDetachedAsync( new AsyncOnlyStream( Encoding.UTF8.GetBytes( xml ), canSeek: false ), new AsyncOnlyStream( signature.ToArray(), canSeek: false ), b.Certificate, Ct ) );
+        AssertValid( await StreamingXmlDigSig.VerifyDetachedAsync( new AsyncOnlyStream( Encoding.UTF8.GetBytes( xml ), canSeek: false ), new AsyncOnlyStream( signature.ToArray(), canSeek: false ), b.Certificate, cancellationToken: Ct ) );
     }
 
 
@@ -532,7 +532,7 @@ public class StreamingTests
         var signed = ( await SignAsync( Xml ) ).Replace( "</Signature>", "<Object><total>999</total></Object></Signature>" );
         var content = new MemoryStream();
 
-        AssertValid( await StreamingXmlDigSig.VerifyAsync( Stream( signed ), b.Certificate, content, Ct ) );
+        AssertValid( await StreamingXmlDigSig.VerifyAsync( Stream( signed ), b.Certificate, content, cancellationToken: Ct ) );
 
         var expected = XmlDigSig.Verify( Load( signed ), b.Certificate ).Signatures[ 0 ].SignedDocument!;
         var actual = Load( Encoding.UTF8.GetString( content.ToArray() ) );
@@ -551,7 +551,7 @@ public class StreamingTests
         var signed = ( await SignAsync( Xml ) ).Replace( "<SignatureValue>", "<SignatureValue>AAAA" );
         var content = new MemoryStream();
 
-        Assert.False( ( await StreamingXmlDigSig.VerifyAsync( Stream( signed ), b.Certificate, content, Ct ) ).IsValid );
+        Assert.False( ( await StreamingXmlDigSig.VerifyAsync( Stream( signed ), b.Certificate, content, cancellationToken: Ct ) ).IsValid );
         Assert.Equal( 0, content.Length );
     }
 
@@ -585,7 +585,7 @@ public class StreamingTests
 
         XmlDigSigOptions[] all =
         [
-            new() { ReferenceTransforms = [ XPathExclusion.From( "not( ancestor-or-self::total )" ).ToTransform() ] },
+            new() { ReferenceTransforms = [ XPathExclusion.From( "not( ancestor-or-self::total[ 1 ] )" ).ToTransform() ] },
             new() { ReferenceTransforms = [ new XmlDsigExcC14NTransform( false, "p" ) ] },
             new() { ReferenceTransforms = [ new XmlDsigC14NTransform() ] },
         ];
@@ -593,7 +593,7 @@ public class StreamingTests
         foreach ( var options in all )
         {
             var signed = await XmlDigSig.SignAsync( SignatureType.Enveloped, Load( Xml ), _cp, b.KeyReference, Sha256, options, Ct );
-            var result = await VerifyAsync( signed.OuterXml, b );
+            var result = await StreamingXmlDigSig.VerifyAsync( Stream( signed.OuterXml ), b.Certificate, allowedXPaths: [ XPathExclusion.From( "not( ancestor-or-self::total[ 1 ] )" ) ], cancellationToken: Ct );
 
             Assert.False( result.IsValid );
             Assert.Contains( "not supported when streaming", result.Signatures[ 0 ].Error );
@@ -735,7 +735,7 @@ public class StreamingTests
     /// <summary />
     private static Task<StreamingVerifyResult> VerifyDetachedAsync( string xml, string signature, Fixture.Bundle b )
     {
-        return StreamingXmlDigSig.VerifyDetachedAsync( Stream( xml ), Stream( signature ), b.Certificate, Ct );
+        return StreamingXmlDigSig.VerifyDetachedAsync( Stream( xml ), Stream( signature ), b.Certificate, cancellationToken: Ct );
     }
 
 

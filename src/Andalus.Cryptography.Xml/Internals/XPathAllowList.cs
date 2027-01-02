@@ -63,7 +63,7 @@ internal sealed class XPathAllowList
     /// The tokens of the expression, with namespaces in place of prefixes.
     /// </summary>
     /// <returns><c>null</c> when it is not valid, or has an unknown prefix.</returns>
-    private static List<string>? Parse( XmlDsigXPathTransform transform, out string xpath )
+    internal static List<string>? Parse( XmlDsigXPathTransform transform, out string xpath )
     {
         // The expression and namespaces which are evaluated
         var element = transform.GetXml().ChildNodes.OfType<XmlElement>().First();
