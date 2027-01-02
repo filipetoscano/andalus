@@ -13,10 +13,53 @@ dotnet add package Andalus.Cryptography.Xml
 ```
 
 
+Large documents
+-------------------------------------------------------------------------------
+
+`XmlDigSig` works on an `XmlDocument`, which takes around 30 to 45 times the size
+of the file in memory. `StreamingXmlDigSig` reads and writes streams instead, and
+its memory use does not depend on the size of the document.
+
+```csharp
+await using var input = File.OpenRead( "invoice.xml" );
+await using var output = File.Create( "invoice.signed.xml" );
+
+await StreamingXmlDigSig.SignEnvelopedAsync( input, output, provider, key, HashAlgorithmName.SHA256, new()
+{
+    Profile = SignatureProfile.XadesEn319_132,
+    Certificate = certificate,
+    AddKeyInfo = KeyInfoPart.Certificate,
+} );
+```
+
+```csharp
+await using var input = File.OpenRead( "invoice.signed.xml" );
+await using var content = File.Create( "invoice.content.xml" );
+
+var result = await StreamingXmlDigSig.VerifyAsync( input, trustedCertificate, signedContent: content );
+```
+
+* **Nothing is verified until all of it is**: do not use anything from the
+  document, or from `signedContent`, before `IsValid` says so. Discard
+  `signedContent` when it is not valid, or an exception is thrown.
+* **Read enveloped content from `signedContent`**, not from the document you
+  verified: anyone can add elements inside a `ds:Signature`, and it stays valid.
+* **Only enveloped and detached signatures**, with exclusive canonicalization and
+  no XPath transforms. So not for UBL signatures yet: verifying any others fails,
+  and `Error` says that they are not supported.
+* **The input must be seekable** for enveloped signatures, since it is read twice.
+  Detached signatures read it once.
+* **A trusted certificate is required** to verify.
+* **Carriage returns** written as `&#13;` in text are signed as the standard says.
+  `XmlDigSig` signs a line feed in their place, as .NET does, so each fails to verify
+  the other's signatures of such documents. Windows line endings are not affected.
+
+
 Threads
 -------------------------------------------------------------------------------
 
-`XmlDigSig` can sign and verify from several threads at once.
+`XmlDigSig` and `StreamingXmlDigSig` can sign and verify from several threads at
+once.
 
 * The same `XmlDigSigOptions`, certificate and `XPathExclusion` list can be used
   for all signatures, as long as nothing changes them meanwhile. Transforms of

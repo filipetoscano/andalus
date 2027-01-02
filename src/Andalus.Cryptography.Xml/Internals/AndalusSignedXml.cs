@@ -1,3 +1,4 @@
+using Andalus.Cryptography.Xml.Algorithms;
 using System.Security.Cryptography.Xml;
 using System.Xml;
 
@@ -12,6 +13,16 @@ namespace Andalus.Cryptography.Xml.Internals;
 /// </summary>
 internal class AndalusSignedXml : SignedXml
 {
+    /// <summary>
+    /// .NET does not know the ECDSA algorithms by itself: a valid signature would be
+    /// rejected if nothing had registered them before.
+    /// </summary>
+    static AndalusSignedXml()
+    {
+        CryptoConfigConfiguration.Register();
+    }
+
+
     /// <summary />
     internal AndalusSignedXml() : base() { }
 

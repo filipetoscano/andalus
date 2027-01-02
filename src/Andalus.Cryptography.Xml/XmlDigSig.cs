@@ -249,7 +249,7 @@ public class XmlDigSig
     /// a missing or misplaced element, invalid base64, an unknown algorithm or
     /// transform, an ambiguous reference, a malformed certificate or XPath.
     /// </summary>
-    private static bool IsMalformedSignature( Exception ex )
+    internal static bool IsMalformedSignature( Exception ex )
     {
         return ex is CryptographicException
             or FormatException
@@ -627,7 +627,7 @@ public class XmlDigSig
 
 
     /// <summary />
-    private static Reference CreateReference( string uri, XmlDigSigOptions options, bool enveloped = false )
+    internal static Reference CreateReference( string uri, XmlDigSigOptions options, bool enveloped = false )
     {
         var reference = new Reference( uri );
 
@@ -701,7 +701,7 @@ public class XmlDigSig
     /// Adds the XAdES qualifying properties, as a <c>ds:Object</c>, and a reference
     /// to their <c>xades:SignedProperties</c>.
     /// </summary>
-    private static void AddXadesReference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
+    internal static void AddXadesReference( SignedXml signedXml, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
     {
         if ( options.Certificate is null )
             throw new InvalidOperationException( options.Profile == SignatureProfile.XadesTs101_903
@@ -788,13 +788,24 @@ public class XmlDigSig
     /// single-threaded synchronization context (UI, legacy ASP.NET) and cannot
     /// be cancelled.
     /// </remarks>
-    private static async Task<XmlElement> ComputeSignatureAsync(
+    /// <param name="signedXml">Signature, with its references.</param>
+    /// <param name="provider">Provider which holds the key.</param>
+    /// <param name="key">Signing key.</param>
+    /// <param name="hashAlgorithm">Hash algorithm.</param>
+    /// <param name="options">Options.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="documentDigest">
+    /// Digest of the first reference, when already known: it replaces the one which
+    /// <see cref="SignedXml" /> computes. Only with exclusive canonicalization.
+    /// </param>
+    internal static async Task<XmlElement> ComputeSignatureAsync(
         SignedXml signedXml,
         ICryptoProvider provider,
         KeyReference key,
         HashAlgorithmName hashAlgorithm,
         XmlDigSigOptions options,
-        CancellationToken cancellationToken )
+        CancellationToken cancellationToken,
+        byte[]? documentDigest = null )
     {
         var family = key.KeyType.Family();
         using var capture = CreateHashCapture( key );
@@ -821,6 +832,12 @@ public class XmlDigSig
         var hash = ( (IHashCapture) capture ).Hash
             ?? throw new InvalidOperationException( "SignedXml did not ask for a signature." );
 
+        if ( documentDigest != null )
+        {
+            ( (Reference) signedXml.SignedInfo.References[ 0 ]! ).DigestValue = documentDigest;
+            hash = HashSignedInfo( signedXml.SignedInfo, hashAlgorithm, options );
+        }
+
         var result = await provider.SignHashAsync( key, hash, hashAlgorithm, cancellationToken ).ConfigureAwait( false );
 
         // Provider returns DER for ECDSA; XML-DSig expects IEEE P1363
@@ -829,6 +846,24 @@ public class XmlDigSig
             : result.Signature;
 
         return signedXml.GetXml();
+    }
+
+
+    /// <summary>
+    /// Hash of <c>ds:SignedInfo</c> by itself, without the namespaces of the elements
+    /// around it: these do not matter to exclusive canonicalization.
+    /// </summary>
+    private static byte[] HashSignedInfo( SignedInfo signedInfo, HashAlgorithmName hashAlgorithm, XmlDigSigOptions options )
+    {
+        var document = new XmlDocument() { PreserveWhitespace = true };
+        document.AppendChild( document.ImportNode( signedInfo.GetXml(), true ) );
+
+        var transform = CreateCanonicalizationTransform( options.Canonicalization );
+        transform.LoadInput( document );
+
+        using var output = (Stream) transform.GetOutput( typeof( Stream ) );
+
+        return CryptographicOperations.HashData( hashAlgorithm, output );
     }
 
 
@@ -895,7 +930,7 @@ public class XmlDigSig
 
 
     /// <summary />
-    private static string ToDigestMethod( HashAlgorithmName hashAlgorithm )
+    internal static string ToDigestMethod( HashAlgorithmName hashAlgorithm )
     {
         return hashAlgorithm.Name switch
         {
